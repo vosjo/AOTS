@@ -28,6 +28,7 @@ PARAMETER_DISPLAY: dict[str, str] = {
     'd': 'Distance d',
     'ebv': 'Reddening E(B-V)',
     'rad': 'Radius R',
+    'm': 'Mass M',
     'teff': 'Effective temperature T_eff',
     'logg': 'Surface gravity log g',
     'z': 'Metallicity [Fe/H]',
@@ -63,6 +64,7 @@ DERIVED_PARAMETER_DISPLAY: dict[str, str] = {
     'asini': 'Projected semi-major axis a sin i',
     'r': 'Radius R',
     'm': 'Mass M',
+    'mmin': 'Minimum companion mass M₂,min (sin i = 1)',
 }
 
 # Storage unit -> display string (Unicode solar symbols for web output).
@@ -75,6 +77,7 @@ UNIT_DISPLAY: dict[str, str] = {
     'Lsol': 'L☉',
     'Rsol': 'R☉',
     'Msol': 'M☉',
+    'solMass': 'M☉',
     'pc': 'pc',
     'mag': 'mag',
     'K': 'K',
@@ -253,7 +256,7 @@ PLOTTER_GROUP_ASTROMETRY = 'Distance & proper motion'
 PLOTTER_GROUP_STELLAR = 'Stellar parameters'
 
 ORBIT_PARAMETER_BASES = frozenset({
-    'p', 't0', 'e', 'omega', 'k', 'v0', 'q', 'msini', 'asini',
+    'p', 't0', 'e', 'omega', 'k', 'v0', 'q', 'msini', 'asini', 'mmin',
 })
 
 ASTROMETRY_PARAMETER_BASES = frozenset({

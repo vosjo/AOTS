@@ -247,7 +247,8 @@ def get_parameters_special_sedfit(data):
     def _ci_tuple(key, unit):
         if key not in ci or key + upper not in ci or key + lower not in ci:
             return None
-        return [ci[key], ci[key + upper] - ci[key], ci[key] - ci[key + lower], unit]
+        # [value, error_l, error_u, unit], like every parameter record.
+        return [ci[key], ci[key] - ci[key + lower], ci[key + upper] - ci[key], unit]
 
     def _add_component_pair(base, unit):
         t1 = _ci_tuple(base, unit)

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { Maximize2, X } from '@lucide/vue'
+import { X } from '@lucide/vue'
 import AppButton from '@/components/AppButton.vue'
 import BokehPlot from '@/components/BokehPlot.vue'
 import type { BokehEmbedItem } from '@/types/bokeh'
@@ -33,22 +33,13 @@ watch(open, (isOpen) => {
 })
 
 onUnmounted(() => window.removeEventListener('keydown', onKeydown))
+
+// The host places the trigger (e.g. in its toolbar) so the plot keeps its space.
+defineExpose({ open: () => { open.value = true } })
 </script>
 
 <template>
-  <div class="space-y-1">
-    <div class="flex flex-wrap items-center justify-end gap-2">
-      <slot name="controls" />
-      <AppButton
-        variant="icon"
-        size="sm"
-        class="!p-1.5"
-        :title="`Enlarge ${title.toLowerCase()}`"
-        @click="open = true"
-      >
-        <Maximize2 class="h-4 w-4" />
-      </AppButton>
-    </div>
+  <div>
     <BokehPlot
       :compact="compact"
       :item="item"

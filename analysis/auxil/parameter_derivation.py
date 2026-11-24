@@ -195,6 +195,64 @@ def calculate_asini(dpar, *args, **kwargs):
     dpar.unit = 'Rsol'
 
 
+# MINIMUM COMPANION MASS
+# ===================================================
+
+def mass_function(p, e, k1):
+    """Mass function f(M) in Msol from K1 (km/s), P (d) and e."""
+    return 1.0361e-7 * (1 - e ** 2) ** 1.5 * np.abs(k1) ** 3 * p
+
+
+def companion_mass(f, m1, sini=1.0):
+    """
+    Solve M2^3 sin^3 i = f (M1 + M2)^2 for M2 (Msol), element-wise.
+
+    The fixed-point iteration M2 = cbrt(f' (M1 + M2)^2) contracts towards the
+    root, Newton then polishes; Newton alone overshoots for massive companions
+    (same scheme as ASTRA's SummaryPanel::solveCompanionMass).
+    """
+    fp = np.asarray(f, dtype=float) / sini ** 3
+    m1 = np.asarray(m1, dtype=float)
+    m2 = np.cbrt(fp * m1 ** 2)
+    for _ in range(200):
+        m2 = np.cbrt(fp * (m1 + m2) ** 2)
+    for _ in range(5):
+        total = m1 + m2
+        m2 = m2 - (m2 ** 3 - fp * total ** 2) / (3 * m2 ** 2 - 2 * fp * total)
+    return m2
+
+
+def parameters_for_mmin(dpar, **kwargs):
+    """
+    The minimum companion mass needs the primary's orbit (K1, P, e) and its mass.
+    """
+    return ['k', 'p', 'e', 'm'], [1, 0, 0, 1]
+
+
+def calculate_mmin(dpar, *args, **kwargs):
+    """
+    M2,min from the mass function with sin i = 1 (SB1 view; SB2 also gives msini).
+
+    The value uses the central inputs; the error is the spread of Monte-Carlo
+    samples with positive masses, so a broad M1 does not bias the value.
+    """
+    k1 = _linked_source(dpar, 'k', 1)
+    p = _linked_source(dpar, 'p', 0)
+    e = _linked_source(dpar, 'e', 0)
+    m1 = _linked_source(dpar, 'm', 1)
+
+    value = companion_mass(mass_function(p.value, e.value, k1.value), m1.value)
+    samples = [np.random.normal(x.value, x.error, 512) for x in (k1, p, e, m1)]
+    ok = (samples[1] > 0) & (samples[2] >= 0) & (samples[2] < 1) & (samples[3] > 0)
+    spread = companion_mass(
+        mass_function(samples[1][ok], samples[2][ok], samples[0][ok]), samples[3][ok],
+    )
+
+    dpar.value = float(value)
+    dpar.error = float(np.std(spread)) if spread.size > 1 else 0.0
+    dpar.unit = 'Msol'
+
+
 # RADIUS
 # ===================================================
 

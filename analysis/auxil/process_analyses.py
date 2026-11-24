@@ -20,9 +20,10 @@ def create_parameters(analmethod, data):
             star=analmethod.star,
             name=name,
             component=component,
+            # get_parameters records are [value, error_l, error_u, unit].
             value=value[0],
-            error_u=value[1],
-            error_l=value[2],
+            error_l=value[1],
+            error_u=value[2],
             unit=value[3],
             analysis=analmethod,
             run_after=False,

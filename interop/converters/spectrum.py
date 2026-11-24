@@ -24,6 +24,23 @@ def spectrum_arrays(star_spec: dict, reader: BlobReader) -> tuple[np.ndarray, np
     return wl, flux, err
 
 
+# ASTRA co-adds (saved stacks of a star's spectra, derivedKind "coadd") are no
+# observations: their epoch is the members' mean. AOTS keeps them as master
+# spectra and marks the instrument, so they are never merged with, or taken
+# as duplicates of, the exposures they stack.
+COADD_KIND = 'coadd'
+COADD_SUFFIX = ' (co-add)'
+
+
+def is_coadd(star_spec: dict) -> bool:
+    return star_spec.get('derivedKind') == COADD_KIND
+
+
+def spectrum_instrument(star_spec: dict) -> str:
+    instrument = star_spec.get('instrument') or ''
+    return f'{instrument}{COADD_SUFFIX}' if is_coadd(star_spec) else instrument
+
+
 def _observation_bjd(star_spec: dict) -> float | None:
     time = star_spec.get('time') or {}
     if not isinstance(time, dict):
@@ -55,7 +72,7 @@ def write_spectrum_fits(
     hdu = fits.BinTableHDU.from_columns(cols)
     hdul = fits.HDUList([fits.PrimaryHDU(), hdu])
     header = hdul[0].header
-    instrument = star_spec.get('instrument') or ''
+    instrument = spectrum_instrument(star_spec)
     if instrument:
         header['INSTRUME'] = instrument
     # Spectrum ingestion matches the star by RA/DEC and tells spectra apart by

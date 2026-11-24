@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from AOTS.bokeh_embed import bokeh_embed_response
 from AOTS.permissions_helpers import get_object_if_allowed
 from observations.models import LightCurve, Spectrum
-from observations.plotting import plot_lightcurve, plot_spectrum, plot_visibility
+from observations.plotting import LC_STYLES, plot_lightcurve, plot_spectrum, plot_visibility
 
 
 @api_view(['GET'])
@@ -61,6 +61,11 @@ def lightcurve_plot(request, pk):
     except (TypeError, ValueError):
         binsize = 0.001
 
+    style = request.GET.get('style', 'auto')
+    if style not in LC_STYLES:
+        style = 'auto'
+    all_curves = request.GET.get('all', '') in ('1', 'true')
+
     figures = {}
     plot_theme = request.query_params.get('theme')
     if 'visibility' in parts:
@@ -68,7 +73,7 @@ def lightcurve_plot(request, pk):
     if 'lc_time' in parts or 'lc_phase' in parts:
         lc_time, lc_phase = plot_lightcurve(
             pk, period=period, binsize=binsize, project=lightcurve.project,
-            theme=plot_theme,
+            theme=plot_theme, style=style, all_curves=all_curves,
         )
         if 'lc_time' in parts:
             figures['lc_time'] = lc_time

@@ -5,6 +5,7 @@ import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppButton from '@/components/AppButton.vue'
 import BokehPlot from '@/components/BokehPlot.vue'
+import SegmentedControl from '@/components/SegmentedControl.vue'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { confirmAction } from '@/composables/useConfirm'
@@ -108,18 +109,36 @@ const { data: visibilityPlot, isFetching: visibilityLoading } = useQuery({
     ),
 })
 
+// Points or lines (auto: points for sparse curves, lines for dense ones) and
+// whether to overlay all light curves of the star; both apply to both plots.
+const LC_STYLES = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'points', label: 'Points' },
+  { value: 'lines', label: 'Lines' },
+] as const
+const lcStyle = ref<'auto' | 'points' | 'lines'>('auto')
+const curveScope = ref<'this' | 'all'>('this')
+
+function plotQuery(part: string) {
+  const q = new URLSearchParams({ part, theme: themeStore.mode, style: lcStyle.value })
+  if (curveScope.value === 'all') q.set('all', '1')
+  return q
+}
+
 const { data: timePlot, isFetching: timeLoading } = useQuery({
-  queryKey: computed(() => ['lightcurve-time', pk.value, themeStore.mode]),
+  queryKey: computed(() => ['lightcurve-time', pk.value, themeStore.mode, lcStyle.value, curveScope.value]),
   queryFn: () =>
     api<{ lc_time: BokehEmbed }>(
-      `/api/observations/lightcurves/${pk.value}/plot/?part=lc_time&theme=${themeStore.mode}`,
+      `/api/observations/lightcurves/${pk.value}/plot/?${plotQuery('lc_time')}`,
     ),
 })
 
 const { data: phasePlot, isFetching: phaseLoading } = useQuery({
-  queryKey: computed(() => ['lightcurve-phase', pk.value, appliedPhase.value, themeStore.mode]),
+  queryKey: computed(() => [
+    'lightcurve-phase', pk.value, appliedPhase.value, themeStore.mode, lcStyle.value, curveScope.value,
+  ]),
   queryFn: () => {
-    const q = new URLSearchParams({ part: 'lc_phase', theme: themeStore.mode })
+    const q = plotQuery('lc_phase')
     if (appliedPhase.value.period) q.set('period', appliedPhase.value.period)
     q.set('binsize', appliedPhase.value.binsize)
     return api<{ lc_phase: BokehEmbed }>(
@@ -127,6 +146,14 @@ const { data: phasePlot, isFetching: phaseLoading } = useQuery({
     )
   },
 })
+
+const starCurveCount = computed(() =>
+  (lc.value?.related_lightcurves ?? []).reduce((n, group) => n + group.lightcurves.length, 0),
+)
+const curveScopes = computed(() => [
+  { value: 'this', label: 'This curve' },
+  { value: 'all', label: `All ${starCurveCount.value} curves` },
+] as const)
 
 const star = computed(() => {
   const s = lc.value?.star
@@ -452,7 +479,30 @@ async function remove() {
       </div>
 
       <section class="aots-panel-compact">
-        <h2 class="text-sm font-medium mb-2">Light curve (time)</h2>
+        <div class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <h2 class="text-sm font-medium">
+            Light curve (time)
+          </h2>
+          <div class="ml-auto flex flex-wrap items-center gap-2">
+            <SegmentedControl
+              v-if="starCurveCount > 1"
+              v-model="curveScope"
+              :options="curveScopes"
+              label="Light curves to show"
+            />
+            <SegmentedControl
+              v-model="lcStyle"
+              :options="LC_STYLES"
+              label="Draw as points or lines"
+            />
+          </div>
+        </div>
+        <p
+          v-if="curveScope === 'all'"
+          class="mb-2 text-xs text-aots-muted"
+        >
+          Each curve is divided by its median flux; click a legend entry to hide it.
+        </p>
         <div class="w-full max-w-full min-w-0 overflow-hidden">
           <div
             v-if="timeLoading && !timePlot?.lc_time"

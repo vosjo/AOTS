@@ -394,20 +394,85 @@ def default_phase_period_days_for_star(star) -> float | None:
     return consensus_orbital_period_days(star)
 
 
-def plot_lightcurve(lightcurve_id, period=None, binsize=0.01, project=None, *, theme=None):
+# Auto style: points up to this many measurements, a line above. Sparse
+# surveys (ATLAS, ZTF) need points, dense curves (TESS) read better as lines.
+LC_POINTS_MAX = 2000
+LC_STYLES = ('auto', 'points', 'lines')
+# Okabe–Ito colours for several curves in one plot.
+LC_COLORS = ('#0072B2', '#D55E00', '#009E73', '#E69F00', '#CC79A7', '#56B4E9')
+
+
+def _lc_style(style, n_points):
+    if style in ('points', 'lines'):
+        return style
+    return 'points' if n_points <= LC_POINTS_MAX else 'lines'
+
+
+def _draw_lc(fig, x, y, *, style, color, legend=None):
+    kwargs = {'legend_label': legend} if legend else {}
+    if style == 'points':
+        fig.scatter(x, y, size=4, color=color, **kwargs)
+    else:
+        fig.line(x, y, line_width=1, color=color, **kwargs)
+
+
+def _lc_label(lightcurve):
+    instrument, passband = lightcurve.instrument or '', lightcurve.passband or ''
+    if passband in ('', 'UK') or passband in instrument:
+        return instrument or passband or f'Light curve {lightcurve.pk}'
+    return f'{instrument} {passband}'.strip()
+
+
+def star_lightcurves(lightcurve):
+    """All light curves of the star (same project), this one first."""
+    if lightcurve.star_id is None:
+        return [lightcurve]
+    others = LightCurve.objects.filter(star_id=lightcurve.star_id, project_id=lightcurve.project_id)
+    return [lightcurve, *others.exclude(pk=lightcurve.pk).order_by('instrument', 'passband', 'pk')]
+
+
+def plot_lightcurve(lightcurve_id, period=None, binsize=0.01, project=None, *, theme=None,
+                    style='auto', all_curves=False):
+    """
+    Time and phase plots of a light curve, or of all light curves of its star.
+
+    ``style`` is 'points', 'lines' or 'auto' (by number of points, per curve).
+    Several curves share one time axis (BJD − 2457000) and are divided by their
+    median flux so different surveys and units compare.
+    """
+    from analysis.auxil.plot_analyses import enable_legend_toggle
+    from interop.lc_time import TESS_BTJD_ORIGIN, native_time_to_bjd
+
     plot_theme = resolve_bokeh_theme(theme)
     lightcurve = LightCurve.objects.select_related('project', 'star').get(pk=lightcurve_id)
     from AOTS.project_scoping import assert_plot_belongs_to_project
     assert_plot_belongs_to_project(lightcurve, project)
 
-    time, flux, header = lightcurve.get_lightcurve()
+    curves = star_lightcurves(lightcurve) if all_curves else [lightcurve]
+    combined = len(curves) > 1
+    series = []
+    for i, lc in enumerate(curves):
+        time, flux, _header = lc.get_lightcurve()
+        time = np.asarray(time, dtype=float)
+        flux = np.asarray(flux, dtype=float)
+        if combined:
+            time = native_time_to_bjd(
+                time, telescope=lc.telescope or '', instrument=lc.instrument or '',
+                fits_path=lc.lcfile.path,
+            ) - TESS_BTJD_ORIGIN
+            median = np.nanmedian(flux)
+            if np.isfinite(median) and median != 0:
+                flux = flux / median
+        color = LC_COLORS[i % len(LC_COLORS)] if combined else plot_theme.marker_fill
+        series.append((time, flux, color, _lc_label(lc) if combined else None))
 
     fig1 = bpl.figure(width=1600, height=400, sizing_mode='scale_width')
-    fig1.line(time, flux, line_width=1, color=plot_theme.marker_fill)
+    for time, flux, color, legend in series:
+        _draw_lc(fig1, time, flux, style=_lc_style(style, time.size), color=color, legend=legend)
 
     fig1.toolbar.logo = None
-    fig1.yaxis.axis_label = 'Flux'
-    fig1.xaxis.axis_label = 'Time (TJD)'
+    fig1.yaxis.axis_label = 'Relative flux (÷ median)' if combined else 'Flux'
+    fig1.xaxis.axis_label = 'BJD − 2457000' if combined else 'Time (TJD)'
     fig1.yaxis.axis_label_text_font_size = '10pt'
     fig1.xaxis.axis_label_text_font_size = '10pt'
     fig1.min_border = 5
@@ -418,24 +483,26 @@ def plot_lightcurve(lightcurve_id, period=None, binsize=0.01, project=None, *, t
     phase_period = period
 
     if phase_period is not None:
-        # calculate phase and sort on phase
-        phase = time % phase_period / phase_period
-        inds = phase.argsort()
-        phase, flux = phase[inds], flux[inds]
+        for time, flux, color, legend in series:
+            # calculate phase and sort on phase
+            phase = time % phase_period / phase_period
+            inds = phase.argsort()
+            phase, flux = phase[inds], flux[inds]
 
-        # rebin the phase light curve
-        phase, flux = spectools.rebin_phased_lightcurve(phase, flux, binsize=binsize)
+            # rebin the phase light curve
+            phase, flux = spectools.rebin_phased_lightcurve(phase, flux, binsize=binsize)
 
-        phase = np.hstack([phase, phase + 1])
-        flux = np.hstack([flux, flux])
+            phase = np.hstack([phase, phase + 1])
+            flux = np.hstack([flux, flux])
 
-        fig2.line(phase, flux, line_width=1, color=plot_theme.marker_fill)
+            # Same style as the time plot: decided by the measurements, not the bins.
+            _draw_lc(fig2, phase, flux, style=_lc_style(style, time.size), color=color, legend=legend)
 
     else:
-
-        if flux.size:
-            flux_min = float(np.nanmin(flux))
-            flux_max = float(np.nanmax(flux))
+        all_flux = np.concatenate([flux for _t, flux, _c, _l in series]) if series else np.array([])
+        if all_flux.size:
+            flux_min = float(np.nanmin(all_flux))
+            flux_max = float(np.nanmax(all_flux))
             if np.isfinite(flux_min) and np.isfinite(flux_max) and flux_min != flux_max:
                 pad = 0.05 * (flux_max - flux_min)
                 fig2.y_range = Range1d(flux_min - pad, flux_max + pad)
@@ -451,12 +518,14 @@ def plot_lightcurve(lightcurve_id, period=None, binsize=0.01, project=None, *, t
         )
 
     fig2.toolbar.logo = None
-    fig2.yaxis.axis_label = 'Flux'
+    fig2.yaxis.axis_label = fig1.yaxis.axis_label
     fig2.xaxis.axis_label = 'Phase'
     fig2.yaxis.axis_label_text_font_size = '10pt'
     fig2.xaxis.axis_label_text_font_size = '10pt'
     fig2.min_border = 5
 
+    enable_legend_toggle(fig1, plot_theme)
+    enable_legend_toggle(fig2, plot_theme)
     apply_bokeh_figure_theme(fig1, plot_theme)
     apply_bokeh_figure_theme(fig2, plot_theme)
 

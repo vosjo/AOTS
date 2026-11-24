@@ -43,7 +43,7 @@ PARAMETER_DECIMALS = {
 }
 
 #   Derived parameter base names (display metadata in parameter_labels.py)
-DERIVED_PARAMETER_NAMES = ('q', 'msini', 'asini', 'r', 'm')
+DERIVED_PARAMETER_NAMES = ('q', 'msini', 'asini', 'r', 'm', 'mmin')
 
 #   Default parameters and corresponding default units
 DEFAULT_PARAMETERS = {
@@ -59,6 +59,7 @@ DEFAULT_PARAMETERS = {
     'd': 'pc',
     'ebv': 'mag',
     'rad': 'solRad',
+    'm': 'solMass',
     'teff': 'K',
     'logg': 'dex',
     'z': 'dex',
@@ -81,6 +82,7 @@ PARAMETER_ALIASES = {
 UNIT_ALIASES = {
     'solRad': ['Rsol'],
     'solLum': ['Lsol'],
+    'solMass': ['Msol', 'Msun', 'M_sun'],
 }
 
 
@@ -152,6 +154,7 @@ PARAMETER_ORDER = {
     'teff': 10,
     'logg': 11,
     'rad': 12,
+    'm': 12,
     'ebv': 13,
     'z': 14,
     'vmicro': 15,

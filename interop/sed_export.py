@@ -152,8 +152,8 @@ def _homogenised_params_from_flat_ci(ci: dict[str, float | str]) -> dict[str, li
         value = float(ci[key])
         return [
             value,
-            float(ci[f'{key}{upper}']) - value,
             value - float(ci[f'{key}{lower}']),
+            float(ci[f'{key}{upper}']) - value,
             unit,
         ]
 

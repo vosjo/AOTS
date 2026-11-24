@@ -45,7 +45,7 @@ CATEGORY_META: dict[str, CategoryMeta] = {
             'RV', 'rv', 'rv_solution',
             'RC', 'rv_curve', 'rvcurve',
         }),
-        derived_parameters='q,msini1,msini2,asini1,asini2',
+        derived_parameters='q,msini1,msini2,asini1,asini2,mmin2',
     ),
     AnalysisCategory.SED_FIT: CategoryMeta(
         label='SED fit',

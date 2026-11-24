@@ -80,9 +80,27 @@ def _series_style(name, index, mode, plot_theme):
     return MODEL_COLORS[index % len(MODEL_COLORS)], dash
 
 
-def _enable_legend_toggle(fig):
-    if fig.legend:
-        fig.legend.click_policy = 'hide'
+# BokehJS sets "cursor: auto" on legend labels, so only the glyph showed the
+# pointer; make the whole entry look clickable and react to hover.
+_LEGEND_TOGGLE_CSS = """
+:host(.bk-interactive) .bk-item,
+:host(.bk-interactive) .bk-label { cursor: pointer; }
+:host(.bk-interactive) .bk-item { border-radius: 3px; transition: background-color 0.1s; }
+:host(.bk-interactive) .bk-item:hover { background-color: rgba(127, 127, 127, 0.22); }
+.bk-item.bk-inactive .bk-label { text-decoration: line-through; }
+"""
+
+
+def enable_legend_toggle(fig, plot_theme):
+    """Click a legend entry to hide/show its series; hidden entries are dimmed."""
+    if not fig.legend:
+        return
+    from bokeh.models import InlineStyleSheet
+
+    fig.legend.click_policy = 'hide'
+    fig.legend.inactive_fill_color = plot_theme.plot_border
+    fig.legend.inactive_fill_alpha = 0.75
+    fig.legend.stylesheets = [InlineStyleSheet(css=_LEGEND_TOGGLE_CSS)]
 
 
 def _axis_types(hdf, category=None):
@@ -191,7 +209,7 @@ def plot_generic(datafile, *, theme=None, category=None, fit_id=None):
     if models is not None:
         plot(models, mode="MODEL")
 
-    _enable_legend_toggle(fig)
+    enable_legend_toggle(fig, plot_theme)
     fig.toolbar.logo = None
     fig.yaxis.axis_label = y_label
     fig.xaxis.axis_label = x_label
@@ -321,7 +339,7 @@ def plot_generic_large(datafile, *, theme=None, category=None, fit_id=None):
                     size=10,
                 )
 
-    _enable_legend_toggle(fig)
+    enable_legend_toggle(fig, plot_theme)
     fig.toolbar.logo = None
     fig.yaxis.axis_label = y_label
     fig.xaxis.axis_label = x_label
@@ -728,7 +746,7 @@ def plot_rv_curve(datafile, *, theme=None, fit_id=None, large=False, category=No
         label = next((f['label'] for f in fits if f['id'] == fit_id), fit_id)
         fig.title.text = f'RV curve — {label}'
 
-    _enable_legend_toggle(fig)
+    enable_legend_toggle(fig, plot_theme)
     fig.xaxis.axis_label = 'Phase' if folded else 'Time (BJD)'
     fig.yaxis.axis_label = 'RV (km/s)'
     return _finish_figure(fig, theme)
@@ -741,7 +759,11 @@ def plot_analysis(datafile, category=None, *, theme=None, fit_id=None):
     try:
         from analysis.categories import AnalysisCategory
         if category == AnalysisCategory.RV_CURVE:
-            return plot_rv_curve(datafile, theme=theme, fit_id=fit_id, large=False, category=category)
+            # Folded on the fit's orbit when it has one, else over time.
+            folded = plot_rv_curve(
+                datafile, theme=theme, fit_id=fit_id, large=False, category=category, folded=True,
+            )
+            return folded or plot_rv_curve(datafile, theme=theme, fit_id=fit_id, large=False, category=category)
         return plot_generic(datafile, theme=theme, category=category, fit_id=fit_id)
     except Exception as e:
         print(e)

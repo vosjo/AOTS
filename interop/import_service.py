@@ -15,6 +15,7 @@ from analysis.models import Analysis
 from analysis.services.fit_contribution import FitContributionError, contribute_to_parent
 from analysis.models import ParameterSource
 from analysis.services import parameter_io
+from interop.astra_errors import err_bounds_from_astra, finite_astra_value
 from interop.astra_package import read_astra_package
 from interop.converters import lc_fit, rv, sed, spectral_fit, spectrum, lightcurve
 from interop.models import InteropImportBatch, InteropRecord, InteropSubFitRecord
@@ -202,6 +203,7 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
             spectrum_map: dict[str, Spectrum] = {}
             for spec_obj in astra_star.get('spectra') or []:
                 spec_id = spec_obj.get('id') or str(uuid.uuid4())
+                coadd = spectrum.is_coadd(spec_obj)
                 fits_path = spectrum.write_spectrum_fits(
                     spec_obj, reader, ra=ra, dec=dec, objectname=star.name,
                 )
@@ -209,10 +211,12 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
                     specfile = SpecFile.objects.create(
                         project=project,
                         specfile=File(fh, name=f'astra_{spec_id}.fits'),
-                        instrument=spec_obj.get('instrument') or '',
+                        instrument=spectrum.spectrum_instrument(spec_obj),
                     )
                 from observations.auxil import read_spectrum
-                added, message = read_spectrum.process_specfile(specfile.pk, create_new_star=False)
+                added, message = read_spectrum.process_specfile(
+                    specfile.pk, create_new_star=False, add_to_existing_spectrum=not coadd,
+                )
                 # process_specfile deletes files it rejects (duplicate, no star).
                 if not added and not SpecFile.objects.filter(pk=specfile.pk).exists():
                     fit_count = len(spec_obj.get('fits') or [])
@@ -227,7 +231,8 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
                     spectrum_obj = specfile.spectrum
                     spectrum_obj.star = star
                     spectrum_obj.project = project
-                    spectrum_obj.save(update_fields=['star', 'project'])
+                    spectrum_obj.master = coadd
+                    spectrum_obj.save(update_fields=['star', 'project', 'master'])
                     spectrum_map[spec_id] = spectrum_obj
                     _link_record(batch, InteropRecord.SOURCE_ASTRA, spec_id, spectrum_obj)
                     result.created_spectra += 1
@@ -348,33 +353,49 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
     return batch, result
 
 
+# ASTRA star summary -> (value key, error key, AOTS name, component, unit). The
+# error key may come with "<key>Up"/"<key>Down" asymmetric bounds.
+_SUMMARY_FIELDS = (
+    ('rvK', 'rvEK', 'k', 1, 'km/s'),
+    ('rvPeriod', 'rvEPeriod', 'p', 0, 'd'),
+    ('teff', 'e_teff', 'teff', 1, 'K'),
+    ('logg', 'e_logg', 'logg', 1, 'dex'),
+    ('sedMass1', 'sedEMass1', 'm', 1, 'solMass'),
+    ('sedRadius1', 'sedERadius1', 'rad', 1, 'solRad'),
+    ('sedLum1', 'sedELum1', 'L', 1, 'solLum'),
+    ('sedMass2', 'sedEMass2', 'm', 2, 'solMass'),
+    ('sedRadius2', 'sedERadius2', 'rad', 2, 'solRad'),
+    ('sedLum2', 'sedELum2', 'L', 2, 'solLum'),
+)
+
+
 def _import_summary_parameters(project, star, astra_star: dict) -> None:
     source = _parameter_source(project)
-    summary_fields = (
-        ('rvK', 'k', 1, 'km/s'),
-        ('rvPeriod', 'p', 0, 'd'),
-        ('teff', 'teff', 1, 'K'),
-        ('logg', 'logg', 1, 'dex'),
-    )
-    for astra_key, name, component, unit in summary_fields:
-        value = astra_star.get(astra_key)
-        if value is None:
-            continue
-        try:
-            value = float(value)
-        except (TypeError, ValueError):
-            continue
+    for astra_key, err_key, name, component, unit in _SUMMARY_FIELDS:
+        value = finite_astra_value(astra_star.get(astra_key))
         if not value:
             continue
+        err_l, err_u = err_bounds_from_astra(
+            astra_star.get(err_key) or 0,
+            astra_star.get(f'{err_key}Up'),
+            astra_star.get(f'{err_key}Down'),
+        )
         parameter_io.create_measurement(
             star=star,
             name=name,
             component=component,
             value=value,
-            error_u=0,
-            error_l=0,
+            error_u=err_u,
+            error_l=err_l,
             unit=unit,
             parameter_source=source,
             run_after=False,
         )
     parameter_io.after_star_parameters_batch(star)
+
+    # Derived parameters needing these values (e.g. the minimum companion mass
+    # from the SED mass) could not be created when the analyses came in.
+    from analysis.services.parameter_derivation import sync_derived_for_analysis
+
+    for analysis in Analysis.objects.filter(star=star):
+        sync_derived_for_analysis(analysis)

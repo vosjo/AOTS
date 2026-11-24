@@ -260,7 +260,15 @@ def process_specfile(specfile_id, create_new_star=True,
         .filter(filetype__iexact=specfile.filetype) \
         .filter(project__exact=specfile.project.pk)
 
-    if len(duplicates) > 0:
+    if len(duplicates) > 0 and all(dup.spectrum_id is None for dup in duplicates):
+        #     Only files left behind by a deleted spectrum/star match: the new
+        #     upload replaces them instead of being rejected as a duplicate.
+        #     Their raw files move over so deleting them does not drop those.
+        for orphan in duplicates:
+            for raw in orphan.rawspecfile_set.all():
+                raw.specfile.add(specfile)
+            orphan.delete()
+    elif len(duplicates) > 0:
         #     This specfile already exists, so remove it
         message += (f"Specfile {specfile.specfile.name.split('/')[-1]} "
                     f"is a duplicate and was not added!")

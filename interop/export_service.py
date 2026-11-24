@@ -18,6 +18,8 @@ from analysis.categories import AnalysisCategory
 from analysis.models import Analysis
 from interop.astra_package import write_astra_package
 from interop.blob_pool import BlobPool
+from interop.converters.spectrum import COADD_KIND, COADD_SUFFIX
+from interop.rv_time import astra_time_json
 from analysis.services.parameter_consensus import get_consensus_parameter
 from interop.lc_time import astra_native_scale, native_time_to_bjd
 from interop.models import InteropRecord, InteropSubFitRecord
@@ -271,6 +273,15 @@ def export_astra_package(project, star_ids: list[int], options: ExportOptions | 
                     'b_flux': bp.add_doubles(list(map(float, flux.flatten()))),
                     'fits': [],
                 }
+                if spec.hjd and spec.hjd > 2_400_000:
+                    entry['time'] = astra_time_json(spec.hjd)
+                    if spec.exptime and spec.exptime > 0:
+                        entry['time']['exp'] = spec.exptime
+                # Master spectra (incl. imported ASTRA co-adds) are no epochs in ASTRA.
+                instrument = entry['instrument']
+                if spec.master or instrument.endswith(COADD_SUFFIX):
+                    entry['derivedKind'] = COADD_KIND
+                    entry['instrument'] = instrument.removesuffix(COADD_SUFFIX)
                 if opts.include_spectral_fits:
                     for analysis in Analysis.objects.filter(
                         star=star, spectrum=spec, category=AnalysisCategory.SPECTRAL_FIT,

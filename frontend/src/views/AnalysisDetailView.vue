@@ -1,11 +1,22 @@
 <script setup lang="ts">
 import { useQuery } from '@tanstack/vue-query'
-import { BookOpen, Download, Pencil, Star, Trash2 } from '@lucide/vue'
+import {
+  BookOpen,
+  ChartScatter,
+  ChartSpline,
+  Download,
+  Maximize2,
+  Pencil,
+  Star,
+  Trash2,
+  Upload,
+} from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppButton from '@/components/AppButton.vue'
 import BokehPlot from '@/components/BokehPlot.vue'
 import ExpandablePlot from '@/components/ExpandablePlot.vue'
+import SegmentedControl from '@/components/SegmentedControl.vue'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { confirmAction } from '@/composables/useConfirm'
@@ -256,11 +267,23 @@ const star = computed(() => {
   return value && 'pk' in value && value.pk ? (value as StarRef) : null
 })
 
-const pageTitle = computed(() => {
-  if (!analysis.value) return 'Analysis'
-  const starName = star.value?.name ?? '—'
-  const categoryName = analysis.value.category_label ?? '—'
-  return `${starName} — ${categoryName}`
+// The analysis name, unless it only repeats the star and category shown in the
+// title (e.g. "Spectral fit — * gam02 And"); "SED fit of X using iminimize" stays.
+const subtitleName = computed(() => {
+  const a = analysis.value
+  const name = a?.name?.trim()
+  if (!a || !name) return ''
+  let rest = name.toLowerCase()
+  for (const part of [star.value?.name, a.category_label]) {
+    if (part) rest = rest.split(part.toLowerCase()).join(' ')
+  }
+  rest = rest.replace(/[—–\-·:,()]|\b(of|for)\b/g, ' ').trim()
+  return rest ? name : ''
+})
+
+const headerDetails = computed(() => {
+  const a = analysis.value
+  return Boolean(a && (observationLink.value || a.reference || subtitleName.value || !a.fit))
 })
 
 const deriveButtonLabel = computed(() => {
@@ -311,10 +334,39 @@ const fitPlotItem = computed(() => {
   return plots.value?.fit?.item ?? null
 })
 
+function formatJd(jd: number): string {
+  if (!jd || jd < 2_400_000) return ''
+  return new Date((jd - 2440587.5) * 86_400_000).toISOString().slice(0, 16).replace('T', ' ')
+}
+
+// The observation a fit belongs to (spectral fit → spectrum, LC fit → light curve).
+const observationLink = computed(() => {
+  const a = analysis.value
+  if (a?.spectrum) {
+    return {
+      kind: 'Spectrum',
+      icon: ChartSpline,
+      to: `/w/${projectSlug.value}/observations/spectra/${a.spectrum.pk}/`,
+      label: [a.spectrum.instrument, formatJd(a.spectrum.hjd)].filter(Boolean).join(' · ') || `#${a.spectrum.pk}`,
+    }
+  }
+  if (a?.lightcurve) {
+    return {
+      kind: 'Light curve',
+      icon: ChartScatter,
+      to: `/w/${projectSlug.value}/observations/lightcurves/${a.lightcurve.pk}/`,
+      label: a.lightcurve.instrument || a.lightcurve.passband || `#${a.lightcurve.pk}`,
+    }
+  }
+  return null
+})
+
+const selectedFit = computed(() => displayFits.value.find((f) => f.id === selectedFitId.value) ?? null)
+const expandablePlot = ref<InstanceType<typeof ExpandablePlot> | null>(null)
+
 const fitPlotTitle = computed(() => {
-  const fit = displayFits.value.find((f) => f.id === selectedFitId.value)
   const category = analysis.value?.category_label ?? 'Analysis'
-  return fit ? `${category} — ${fit.label}` : category
+  return selectedFit.value ? `${category} — ${selectedFit.value.label}` : category
 })
 
 watch(analysis, (value) => {
@@ -523,82 +575,81 @@ async function onFitFileSelected(event: Event) {
 
     <div class="flex-1 min-w-0 space-y-4">
       <div class="aots-detail-header">
-        <div
-          v-if="canEdit || canDelete"
-          class="absolute top-1 right-1 flex items-center gap-2"
-        >
-          <AppButton
-            v-if="canEdit"
-            variant="icon"
-            title="Edit analysis"
-            @click="openDetailsEdit"
-          >
-            <Pencil class="w-4 h-4" />
-          </AppButton>
-          <AppButton
-            v-if="canDelete"
-            variant="ghost-danger"
-            size="sm"
-            class="inline-flex items-center gap-1.5"
-            @click="remove"
-          >
-            <Trash2 class="w-3.5 h-3.5" /> Delete analysis
-          </AppButton>
-        </div>
+        <div class="min-w-0 flex-1 space-y-1">
+          <h1 class="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-lg font-semibold">
+            <span
+              class="inline-flex items-center gap-2"
+              :class="analysis.category === 'unknown' ? 'text-amber-300' : ''"
+            >
+              <span
+                class="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                :style="{ backgroundColor: analysis.category_color }"
+              />
+              {{ analysis.category_label }}
+            </span>
+            <template v-if="star">
+              <span
+                class="font-normal text-aots-muted"
+                aria-hidden="true"
+              >·</span>
+              <AppButton
+                variant="link"
+                class="!text-lg font-semibold"
+                :to="`/w/${projectSlug}/systems/stars/${star.pk}`"
+                title="Open the star"
+              >
+                {{ star.name }}
+              </AppButton>
+            </template>
+          </h1>
 
-        <h1 class="text-lg font-semibold m-0 w-full xl:w-auto">
-          {{ pageTitle }}<span v-if="analysis.name" class="font-medium text-aots-muted"> ({{ analysis.name }})</span>
-        </h1>
-
-        <div v-if="star" class="flex items-center gap-1.5">
-          <Star class="w-4 h-4 text-amber-400 shrink-0" />
-          <AppButton
-            variant="link"
-            class="font-medium"
-            :to="`/w/${projectSlug}/systems/stars/${star.pk}`"
-          >
-            {{ star.name }}
-          </AppButton>
-        </div>
-
-        <div class="flex items-center gap-1.5 text-sm">
-          <span
-            class="inline-flex items-center gap-1.5"
-            :class="analysis.category === 'unknown' ? 'text-amber-300' : ''"
+          <div
+            v-if="headerDetails"
+            class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-aots-muted"
           >
             <span
-              class="inline-block w-2.5 h-2.5 rounded-full shrink-0"
-              :style="{ backgroundColor: analysis.category_color }"
-            />
-            {{ analysis.category_label }}
-          </span>
+              v-if="observationLink"
+              class="inline-flex min-w-0 items-center gap-1.5"
+            >
+              <component
+                :is="observationLink.icon"
+                class="h-4 w-4 shrink-0"
+              />
+              {{ observationLink.kind }}:
+              <AppButton
+                variant="link"
+                :to="observationLink.to"
+                :title="`Open the ${observationLink.kind.toLowerCase()} this fit belongs to`"
+              >
+                {{ observationLink.label }}
+              </AppButton>
+            </span>
+            <span
+              v-if="analysis.reference"
+              class="inline-flex min-w-0 items-center gap-1.5"
+            >
+              <BookOpen class="h-4 w-4 shrink-0" />
+              <AppButton
+                variant="link"
+                :href="analysis.reference_url"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {{ analysis.reference }}
+              </AppButton>
+            </span>
+            <span
+              v-if="subtitleName"
+              class="truncate"
+              :title="analysis.name"
+            >{{ subtitleName }}</span>
+            <span v-if="!analysis.fit">No model fit</span>
+          </div>
         </div>
 
-        <div v-if="analysis.reference" class="flex items-center gap-1.5 text-sm">
-          <BookOpen class="w-4 h-4 text-aots-muted shrink-0" />
+        <div class="flex shrink-0 items-center gap-1 self-start">
           <AppButton
-            variant="link"
-            :href="analysis.reference_url"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {{ analysis.reference }}
-          </AppButton>
-        </div>
-
-        <div class="flex items-center gap-2 text-sm text-aots-muted">
-          <input
-            type="checkbox"
-            class="accent-aots pointer-events-none"
-            :checked="analysis.fit"
-            tabindex="-1"
-            aria-hidden="true"
-          />
-          <span>Fit</span>
-        </div>
-
-        <div v-if="analysis.file_url && auth.isAuthenticated" class="flex items-center gap-1.5">
-          <AppButton
+            v-if="analysis.file_url && auth.isAuthenticated"
             variant="secondary"
             size="sm"
             class="inline-flex items-center gap-1"
@@ -606,71 +657,132 @@ async function onFitFileSelected(event: Event) {
             :download="analysisDownloadName"
             title="Download HDF5 analysis file"
           >
-            <Download class="w-3.5 h-3.5" />
-            Download HDF5
+            <Download class="h-3.5 w-3.5" />
+            HDF5
+          </AppButton>
+          <AppButton
+            v-if="canEdit"
+            variant="icon"
+            size="sm"
+            class="!p-1.5"
+            title="Edit analysis"
+            @click="openDetailsEdit"
+          >
+            <Pencil class="h-4 w-4" />
+          </AppButton>
+          <AppButton
+            v-if="canDelete"
+            variant="icon-danger"
+            size="sm"
+            class="!p-1.5"
+            title="Delete analysis"
+            @click="remove"
+          >
+            <Trash2 class="h-4 w-4" />
           </AppButton>
         </div>
       </div>
 
       <div class="grid gap-4 xl:grid-cols-2">
-        <section class="aots-panel-compact space-y-4 min-w-0 overflow-hidden">
-          <div
-            v-if="showFitSelector"
-            class="flex flex-wrap items-center gap-2 text-sm"
-          >
-            <label for="fit-select" class="text-aots-muted">Model fit</label>
-            <select
-              id="fit-select"
-              v-model="selectedFitId"
-              class="aots-input text-sm"
-            >
-              <option v-for="fit in displayFits" :key="fit.id" :value="fit.id">
-                {{ fit.label }}{{ fit.is_best_fit ? ' (best)' : '' }}
-                <template v-if="fit.uploaded_by?.username"> — {{ fit.uploaded_by.username }}</template>
-              </option>
-            </select>
+        <section class="aots-panel-compact space-y-3 min-w-0 overflow-hidden">
+          <!-- One toolbar for fit choice, fit actions, plot axis and enlarge. -->
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm">
+            <template v-if="showFitSelector">
+              <label
+                for="fit-select"
+                class="text-aots-muted"
+              >Model fit</label>
+              <select
+                id="fit-select"
+                v-model="selectedFitId"
+                class="aots-input text-sm min-w-0 max-w-full sm:max-w-[22rem]"
+              >
+                <option
+                  v-for="fit in displayFits"
+                  :key="fit.id"
+                  :value="fit.id"
+                >
+                  {{ fit.is_best_fit ? '★ ' : '' }}{{ fit.label }}
+                  <template v-if="fit.uploaded_by?.username">
+                    — {{ fit.uploaded_by.username }}
+                  </template>
+                </option>
+              </select>
+            </template>
+            <span
+              v-else-if="selectedFit"
+              class="text-aots-muted truncate"
+            >{{ selectedFit.label }}</span>
+
             <AppButton
-              v-if="analysis.can_set_best_fit && selectedFitId && !displayFits.find(f => f.id === selectedFitId)?.is_best_fit"
-              variant="secondary"
+              v-if="analysis.can_set_best_fit && selectedFit && !selectedFit.is_best_fit"
+              variant="icon"
               size="sm"
+              class="!p-1.5"
+              title="Mark selected fit as best fit"
               :disabled="fitActionBusy"
-              @click="setBestFit(selectedFitId)"
+              @click="setBestFit(selectedFit.id)"
             >
-              Mark as best fit
+              <Star class="w-4 h-4" />
             </AppButton>
+            <AppButton
+              v-if="selectedFit?.can_delete"
+              variant="icon-danger"
+              size="sm"
+              class="!p-1.5"
+              title="Delete selected fit"
+              :disabled="fitActionBusy"
+              @click="deleteFit(selectedFit.id)"
+            >
+              <Trash2 class="w-4 h-4" />
+            </AppButton>
+            <template v-if="canEdit">
+              <input
+                ref="fitFileInput"
+                type="file"
+                accept=".h5,.hdf5"
+                class="hidden"
+                @change="onFitFileSelected"
+              />
+              <AppButton
+                variant="icon"
+                size="sm"
+                class="!p-1.5"
+                title="Contribute a fit (HDF5)"
+                :disabled="fitActionBusy"
+                @click="triggerFitUpload"
+              >
+                <Upload class="w-4 h-4" />
+              </AppButton>
+            </template>
+
+            <div class="ml-auto flex items-center gap-2">
+              <SegmentedControl
+                v-if="plots?.fit_phase"
+                v-model="plotView"
+                :options="PLOT_VIEWS"
+                label="Plot x axis"
+              />
+              <AppButton
+                v-if="fitPlotItem"
+                variant="secondary"
+                size="sm"
+                class="inline-flex items-center gap-1.5"
+                title="Show the plot enlarged"
+                @click="expandablePlot?.open()"
+              >
+                <Maximize2 class="w-3.5 h-3.5" />
+                Enlarge
+              </AppButton>
+            </div>
           </div>
 
-          <div v-if="displayFits.length" class="text-xs space-y-1">
-            <div
-              v-for="fit in displayFits"
-              :key="fit.id"
-              class="flex flex-wrap items-center gap-2"
-            >
-              <span class="text-aots-muted">
-                {{ fit.label }}
-                <span v-if="fit.uploaded_by?.username">({{ fit.uploaded_by.username }})</span>
-                <span v-if="fit.is_best_fit" class="text-aots-brand">best</span>
-              </span>
-              <AppButton
-                v-if="fit.can_delete"
-                variant="link"
-                size="sm"
-                class="text-red-600"
-                :disabled="fitActionBusy"
-                @click="deleteFit(fit.id)"
-              >
-                <Trash2 class="w-3 h-3" />
-              </AppButton>
-            </div>
-            <div v-if="canEdit" class="pt-1">
-              <input ref="fitFileInput" type="file" accept=".h5,.hdf5" class="hidden" @change="onFitFileSelected" />
-              <AppButton variant="secondary" size="sm" :disabled="fitActionBusy" @click="triggerFitUpload">
-                Contribute fit
-              </AppButton>
-            </div>
-          </div>
-          <div v-if="fitPlotItem" class="w-full max-w-full min-w-0">
+          <div
+            v-if="fitPlotItem"
+            class="w-full max-w-full min-w-0"
+          >
             <ExpandablePlot
+              ref="expandablePlot"
               compact
               :item="fitPlotItem"
               :title="fitPlotTitle"
@@ -679,23 +791,11 @@ async function onFitFileSelected(event: Event) {
                 v-if="plots?.fit_phase"
                 #controls
               >
-                <div
-                  class="inline-flex overflow-hidden rounded-md border border-aots text-xs"
-                  role="group"
-                  aria-label="Plot x axis"
-                >
-                  <button
-                    v-for="option in PLOT_VIEWS"
-                    :key="option.value"
-                    type="button"
-                    class="px-2.5 py-1 transition-colors"
-                    :class="plotView === option.value ? 'bg-aots-nav-active text-aots-strong' : 'text-aots-muted hover:bg-aots-nav'"
-                    :aria-pressed="plotView === option.value"
-                    @click="plotView = option.value"
-                  >
-                    {{ option.label }}
-                  </button>
-                </div>
+                <SegmentedControl
+                  v-model="plotView"
+                  :options="PLOT_VIEWS"
+                  label="Plot x axis"
+                />
               </template>
             </ExpandablePlot>
           </div>

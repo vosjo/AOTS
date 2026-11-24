@@ -140,13 +140,24 @@ def get_or_create_container(
 
 
 def _parameters_tuple_dict(data: dict) -> dict[str, tuple]:
-    from analysis.auxil.read_analyses import get_parameters
+    # Keep names and units as uploaded, like the container's first fit:
+    # ingestion homogenises the best fit for the database anyway, and
+    # homogenising here dropped non-default parameters (he, vsini, ...).
+    from analysis.auxil.read_analyses import _parameter_record_to_dict, _table_params_to_dict
 
-    raw = get_parameters(data)
-    return {
-        name: (vals[0], vals[1], vals[2], vals[3])
-        for name, vals in raw.items()
-    }
+    params = data.get('PARAMETERS') or {}
+    out: dict[str, tuple] = {}
+    for name, raw in _table_params_to_dict(params).items():
+        if not isinstance(raw, dict):
+            continue
+        record = _parameter_record_to_dict(raw)
+        out[name] = (
+            record.get('value', 0),
+            record.get('err_l', 0),
+            record.get('err_u', 0),
+            record.get('unit', ''),
+        )
+    return out
 
 
 def _fit_dict_from_legacy(data: dict, *, fit_id: str | None = None) -> dict[str, Any]:
@@ -276,7 +287,8 @@ def contribute_fit(
     )
     sync_fits_from_hdf5(analysis)
     if set_as_best or get_best_fit_id(analysis.get_data(), category=analysis.category) == fit_id:
-        reingest_best_fit_parameters(analysis, history_user_id=user.pk)
+        # ASTRA imports contribute without a user.
+        reingest_best_fit_parameters(analysis, history_user_id=user.pk if user is not None else None)
     else:
         analysis.fit = has_fits(analysis.get_data(), category=analysis.category)
         analysis.save(update_fields=['fit'])
@@ -434,7 +446,8 @@ def contribute_to_parent(
             lightcurve=lightcurve,
             user=user,
             initial_path=upload_path,
-            history_user_id=user.pk,
+            # ASTRA imports contribute without a user.
+            history_user_id=user.pk if user is not None else None,
         )
         fits = list_fits(container.get_data(), category=category)
         fit_id = fits[0]['id'] if fits else get_best_fit_id(container.get_data(), category=category) or ''

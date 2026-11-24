@@ -8,6 +8,7 @@ import tempfile
 import numpy as np
 from astropy.io import fits
 
+from interop.astra_errors import finite_astra_value
 from interop.blob_pool import BlobReader
 
 
@@ -23,7 +24,26 @@ def spectrum_arrays(star_spec: dict, reader: BlobReader) -> tuple[np.ndarray, np
     return wl, flux, err
 
 
-def write_spectrum_fits(star_spec: dict, reader: BlobReader, *, output_path: str | None = None) -> str:
+def _observation_bjd(star_spec: dict) -> float | None:
+    time = star_spec.get('time') or {}
+    if not isinstance(time, dict):
+        return None
+    for key, offset in (('bjd', 0.0), ('jd', 0.0), ('mjd', 2400000.5)):
+        value = finite_astra_value(time.get(key))
+        if value is not None and value > 0:
+            return value + offset
+    return None
+
+
+def write_spectrum_fits(
+    star_spec: dict,
+    reader: BlobReader,
+    *,
+    output_path: str | None = None,
+    ra: float | None = None,
+    dec: float | None = None,
+    objectname: str = '',
+) -> str:
     wl, flux, err = spectrum_arrays(star_spec, reader)
     if output_path is None:
         fd, output_path = tempfile.mkstemp(suffix='.fits')
@@ -34,8 +54,22 @@ def write_spectrum_fits(star_spec: dict, reader: BlobReader, *, output_path: str
         cols.append(fits.Column(name='ERR', format='D', array=err))
     hdu = fits.BinTableHDU.from_columns(cols)
     hdul = fits.HDUList([fits.PrimaryHDU(), hdu])
+    header = hdul[0].header
     instrument = star_spec.get('instrument') or ''
     if instrument:
-        hdul[0].header['INSTRUME'] = instrument
+        header['INSTRUME'] = instrument
+    # Spectrum ingestion matches the star by RA/DEC and tells spectra apart by
+    # time; without these every spectrum after the first counts as a duplicate.
+    if objectname:
+        header['OBJECT'] = objectname
+    if ra is not None and dec is not None:
+        header['RA'] = float(ra)
+        header['DEC'] = float(dec)
+    bjd = _observation_bjd(star_spec)
+    if bjd is not None:
+        header['BJD'] = bjd
+    exptime = finite_astra_value((star_spec.get('time') or {}).get('exp'))
+    if exptime is not None:
+        header['EXPTIME'] = exptime
     hdul.writeto(output_path, overwrite=True)
     return output_path

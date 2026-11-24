@@ -12,7 +12,7 @@ from django.db import transaction
 
 from analysis.categories import AnalysisCategory
 from analysis.models import Analysis
-from analysis.services.fit_contribution import contribute_to_parent
+from analysis.services.fit_contribution import FitContributionError, contribute_to_parent
 from analysis.models import ParameterSource
 from analysis.services import parameter_io
 from interop.astra_package import read_astra_package
@@ -57,19 +57,35 @@ def _import_fit_to_container(
     lightcurve_obj=None,
     user=None,
     passband: str = '',
+    warnings: list[str] | None = None,
 ):
-    container, fit_id = contribute_to_parent(
-        project=project,
-        category=category,
-        user=user,
-        upload_path=path,
-        star=star,
-        spectrum=spectrum_obj,
-        lightcurve=lightcurve_obj,
-        external_id=external_id,
-        set_as_best=is_best_fit,
-        skip_permissions=True,
-    )
+    if external_id and InteropSubFitRecord.objects.filter(
+        source=InteropSubFitRecord.SOURCE_ASTRA, external_id=external_id,
+    ).exists():
+        if warnings is not None:
+            warnings.append(f'{star.name}: {category} {external_id} already imported, skipped.')
+        return None
+    try:
+        container, fit_id = contribute_to_parent(
+            project=project,
+            category=category,
+            user=user,
+            upload_path=path,
+            star=star,
+            spectrum=spectrum_obj,
+            lightcurve=lightcurve_obj,
+            external_id=external_id,
+            set_as_best=is_best_fit,
+            skip_permissions=True,
+        )
+    except (FitContributionError, ValueError) as exc:
+        # Fits already imported (re-import) or files that cannot join an
+        # existing container (e.g. ISIS SED) are skipped, not fatal.
+        if isinstance(exc, ValueError) and 'already exists' not in str(exc):
+            raise
+        if warnings is not None:
+            warnings.append(f'{star.name}: {category} fit {external_id} skipped ({exc}).')
+        return None
     if external_id:
         _link_record(batch, InteropRecord.SOURCE_ASTRA, external_id, container)
         InteropSubFitRecord.objects.update_or_create(
@@ -96,6 +112,7 @@ def _create_analysis_from_path(
     spectrum_obj=None,
     lightcurve_obj=None,
     user=None,
+    warnings: list[str] | None = None,
 ):
     return _import_fit_to_container(
         project, star, path, category,
@@ -105,6 +122,7 @@ def _create_analysis_from_path(
         spectrum_obj=spectrum_obj,
         lightcurve_obj=lightcurve_obj,
         user=user,
+        warnings=warnings,
     )
 
 
@@ -184,7 +202,9 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
             spectrum_map: dict[str, Spectrum] = {}
             for spec_obj in astra_star.get('spectra') or []:
                 spec_id = spec_obj.get('id') or str(uuid.uuid4())
-                fits_path = spectrum.write_spectrum_fits(spec_obj, reader)
+                fits_path = spectrum.write_spectrum_fits(
+                    spec_obj, reader, ra=ra, dec=dec, objectname=star.name,
+                )
                 with open(fits_path, 'rb') as fh:
                     specfile = SpecFile.objects.create(
                         project=project,
@@ -192,7 +212,16 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
                         instrument=spec_obj.get('instrument') or '',
                     )
                 from observations.auxil import read_spectrum
-                read_spectrum.process_specfile(specfile.pk, create_new_star=False)
+                added, message = read_spectrum.process_specfile(specfile.pk, create_new_star=False)
+                # process_specfile deletes files it rejects (duplicate, no star).
+                if not added and not SpecFile.objects.filter(pk=specfile.pk).exists():
+                    fit_count = len(spec_obj.get('fits') or [])
+                    result.warnings.append(
+                        f'{star.name}: spectrum {spec_obj.get("file") or spec_id} skipped '
+                        f'({message}); {fit_count} spectral fit(s) not imported.'
+                    )
+                    os.unlink(fits_path)
+                    continue
                 specfile.refresh_from_db()
                 if specfile.spectrum_id:
                     spectrum_obj = specfile.spectrum
@@ -208,13 +237,14 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
                     h5 = spectral_fit.build_spectral_fit_hdf5(
                         fit, reader, star_name=star.name, ra=ra, dec=dec,
                     )
-                    _create_analysis_from_path(
+                    if _create_analysis_from_path(
                         project, star, h5, AnalysisCategory.SPECTRAL_FIT,
                         batch=batch, external_id=fit_id,
                         is_best_fit=bool(fit.get('isBestFit')),
                         spectrum_obj=spectrum_map.get(spec_id),
-                    )
-                    result.created_analyses += 1
+                        warnings=result.warnings,
+                    ):
+                        result.created_analyses += 1
                 try:
                     os.unlink(fits_path)
                 except OSError:
@@ -224,62 +254,84 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
             if photometry:
                 _import_photometry_points(project, star, photometry)
 
-            lc_map: dict[str, LightCurve] = {}
+            # One AOTS light curve per (ASTRA source, filter), e.g. ATLAS o/c/H.
+            lc_map: dict[tuple[str, str], LightCurve] = {}
             for source_key, lc_obj in (photometry.get('lightcurves') or {}).items():
-                lc_id = f'{astra_id}:lc:{source_key}'
-                lc_path = lightcurve.write_lightcurve_fits(lc_obj, reader)
-                with open(lc_path, 'rb') as fh:
-                    lc = LightCurve.objects.create(
-                        project=project,
-                        star=star,
-                        lcfile=File(fh, name=f'astra_{source_key}.fits'),
-                        passband=str(source_key),
+                source = str(source_key)
+                for filter_name, indices in lightcurve.lightcurve_filter_groups(lc_obj, reader):
+                    split = indices is not None
+                    lc_id = f'{astra_id}:lc:{source}:{filter_name}' if split else f'{astra_id}:lc:{source}'
+                    label = f'{source} {filter_name}' if split else source
+                    # The label doubles as instrument so filters of one source
+                    # never look like duplicates of each other.
+                    lc_path = lightcurve.write_lightcurve_fits(
+                        lc_obj, reader, indices=indices,
+                        source=label, ra=ra, dec=dec, objectname=star.name,
                     )
-                from observations.auxil import read_lightcurve
-                read_lightcurve.process_lightcurve(lc.pk)
-                lc_map[source_key] = lc
-                _link_record(batch, InteropRecord.SOURCE_ASTRA, lc_id, lc)
-                result.created_lightcurves += 1
-                try:
+                    with open(lc_path, 'rb') as fh:
+                        lc = LightCurve.objects.create(
+                            project=project,
+                            star=star,
+                            lcfile=File(fh, name=f'astra_{label.replace(" ", "_")}.fits'),
+                        )
+                    from observations.auxil import read_lightcurve
+                    added, message = read_lightcurve.process_lightcurve(lc.pk, create_new_star=False)
                     os.unlink(lc_path)
-                except OSError:
-                    pass
+                    if not added:
+                        result.warnings.append(f'{star.name}: light curve {label} skipped ({message}).')
+                        continue
+                    lc.refresh_from_db()
+                    # Ingestion sets passband 'UK' (generic FITS header).
+                    lc.star = star
+                    lc.passband = filter_name or source
+                    lc.save(update_fields=['star', 'passband'])
+                    lc_map[(source, filter_name)] = lc
+                    _link_record(batch, InteropRecord.SOURCE_ASTRA, lc_id, lc)
+                    result.created_lightcurves += 1
 
             for source_key, fits in (photometry.get('lcFits') or {}).items():
+                source_lcs = {f: lc for (s, f), lc in lc_map.items() if s == str(source_key)}
                 for fit in fits or []:
+                    # ASTRA LC fits belong to a source and name their filter.
+                    fit_lc = source_lcs.get(fit.get('filter') or '')
+                    if fit_lc is None and len(source_lcs) == 1:
+                        fit_lc = next(iter(source_lcs.values()))
                     fit_id = fit.get('id') or str(uuid.uuid4())
                     h5 = lc_fit.build_lc_fit_hdf5(
                         fit, reader, star_name=star.name, ra=ra, dec=dec,
                     )
-                    _create_analysis_from_path(
+                    if _create_analysis_from_path(
                         project, star, h5, AnalysisCategory.LIGHTCURVE_FIT,
                         batch=batch, external_id=fit_id,
                         is_best_fit=bool(fit.get('isBestFit')),
-                        lightcurve_obj=lc_map.get(source_key),
-                    )
-                    result.created_analyses += 1
+                        lightcurve_obj=fit_lc,
+                        warnings=result.warnings,
+                    ):
+                        result.created_analyses += 1
 
             for sed_model in (photometry.get('sedModels') or []):
                 sed_id = sed_model.get('id') or str(uuid.uuid4())
                 h5 = sed.build_sed_hdf5(
                     sed_model, reader, star_name=star.name, ra=ra, dec=dec,
                 )
-                _create_analysis_from_path(
+                if _create_analysis_from_path(
                     project, star, h5, AnalysisCategory.SED_FIT,
                     batch=batch, external_id=sed_id,
                     is_best_fit=bool(sed_model.get('isBestFit')),
-                )
-                result.created_analyses += 1
+                    warnings=result.warnings,
+                ):
+                    result.created_analyses += 1
 
             rv_container = astra_star.get('rv')
             if rv_container:
                 rv_id = rv_container.get('id') or f'{astra_id}:rv'
                 h5 = rv.build_rv_hdf5(rv_container, star_name=star.name, ra=ra, dec=dec)
-                _create_analysis_from_path(
+                if _create_analysis_from_path(
                     project, star, h5, AnalysisCategory.RV_CURVE,
                     batch=batch, external_id=rv_id,
-                )
-                result.created_analyses += 1
+                    warnings=result.warnings,
+                ):
+                    result.created_analyses += 1
 
             _import_summary_parameters(project, star, astra_star)
 

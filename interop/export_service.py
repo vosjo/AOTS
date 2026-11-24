@@ -13,13 +13,14 @@ from analysis.auxil.fileio import read2dict
 from interop.astra_errors import errors_from_aots_raw, write_astra_param
 from interop.rv_export import rv_fits_from_data, rv_points_from_analysis
 from interop.sed_export import sed_model_from_analysis
+from interop.spectral_export import spectral_fits_from_data
 from analysis.categories import AnalysisCategory
 from analysis.models import Analysis
 from interop.astra_package import write_astra_package
 from interop.blob_pool import BlobPool
 from analysis.services.parameter_consensus import get_consensus_parameter
 from interop.lc_time import astra_native_scale, native_time_to_bjd
-from interop.models import InteropRecord
+from interop.models import InteropRecord, InteropSubFitRecord
 from observations.models import LightCurve, Photometry, Spectrum
 from stars.models import Identifier, Star
 from stars.photometry_bands import BAND_WAVELENGTHS
@@ -183,6 +184,69 @@ def _lightcurve_arrays(lc: LightCurve) -> tuple[np.ndarray, np.ndarray, np.ndarr
     return native, bjd, flux, err, scale
 
 
+def _lc_source_and_filter(lc: LightCurve) -> tuple[str, str]:
+    """
+    ASTRA source and filter of an AOTS light curve.
+
+    AOTS keeps one light curve per filter; ASTRA one per source with per-point
+    filters. Curves imported from ASTRA carry both in their interop id
+    (``<star>:lc:<source>[:<filter>]``); other curves use their passband.
+    """
+    record = InteropRecord.objects.filter(
+        source=InteropRecord.SOURCE_ASTRA,
+        content_type=ContentType.objects.get_for_model(lc),
+        object_id=lc.pk,
+        external_id__contains=':lc:',
+    ).first()
+    passband = lc.passband if lc.passband not in ('', 'UK') else ''
+    if record is not None:
+        source, _, filter_name = record.external_id.split(':lc:', 1)[1].partition(':')
+        return source, filter_name or passband or source
+    source = passband or f'lc-{lc.pk}'
+    return source, source
+
+
+def _lightcurve_entry(members: list[tuple[LightCurve, str]], bp: BlobPool) -> dict | None:
+    """Merge the AOTS light curves of one ASTRA source into one ASTRA light curve."""
+    filters: list[str] = []
+    columns: dict[str, list[np.ndarray]] = {k: [] for k in ('val', 'bjd', 'flux', 'ferr', 'scale', 'fidx')}
+    for lc, filter_name in members:
+        try:
+            native, bjd, flux, err, scale = _lightcurve_arrays(lc)
+        except Exception:
+            continue
+        if filter_name not in filters:
+            filters.append(filter_name)
+        n = len(flux)
+        columns['val'].append(native.ravel())
+        columns['bjd'].append(bjd.ravel())
+        columns['flux'].append(flux.ravel())
+        columns['ferr'].append(err.ravel())
+        columns['scale'].append(np.full(n, scale, dtype=np.uint8))
+        columns['fidx'].append(np.full(n, filters.index(filter_name), dtype=np.uint8))
+        InteropRecord.objects.get_or_create(
+            source=InteropRecord.SOURCE_ASTRA,
+            external_id=_external_id(lc),
+            content_type=ContentType.objects.get_for_model(lc),
+            defaults={'object_id': lc.pk},
+        )
+    if not filters:
+        return None
+    merged = {key: np.concatenate(parts) for key, parts in columns.items()}
+    order = np.argsort(merged['bjd'], kind='stable')
+    merged = {key: values[order] for key, values in merged.items()}
+    return {
+        'n': int(len(order)),
+        'b_val': bp.add_doubles(list(map(float, merged['val']))),
+        'b_scale': bp.add_bytes(merged['scale'].tobytes()),
+        'b_bjd': bp.add_doubles(list(map(float, merged['bjd']))),
+        'b_flux': bp.add_doubles(list(map(float, merged['flux']))),
+        'b_ferr': bp.add_doubles(list(map(float, merged['ferr']))),
+        'b_fidx': bp.add_bytes(merged['fidx'].tobytes()),
+        'filters': filters,
+    }
+
+
 def export_astra_package(project, star_ids: list[int], options: ExportOptions | None = None) -> bytes:
     opts = options or ExportOptions()
     bp = BlobPool()
@@ -211,9 +275,7 @@ def export_astra_package(project, star_ids: list[int], options: ExportOptions | 
                     for analysis in Analysis.objects.filter(
                         star=star, spectrum=spec, category=AnalysisCategory.SPECTRAL_FIT,
                     ):
-                        fit_entry = _analysis_to_spectral_fit(analysis, bp)
-                        if fit_entry:
-                            entry['fits'].append(fit_entry)
+                        entry['fits'].extend(_analysis_to_spectral_fits(analysis, bp))
                 spectra_out.append(entry)
 
         photometry_out: dict = {
@@ -239,28 +301,14 @@ def export_astra_package(project, star_ids: list[int], options: ExportOptions | 
                 photometry_out['points'].append(point)
 
         if opts.include_lightcurves:
-            for lc in LightCurve.objects.filter(star=star, project=project):
-                source = lc.passband or f'lc-{lc.pk}'
-                lc_id = _external_id(lc)
-                try:
-                    native, bjd, flux, err, scale = _lightcurve_arrays(lc)
-                except Exception:
-                    continue
-                n = len(flux)
-                photometry_out['lightcurves'][source] = {
-                    'n': n,
-                    'b_val': bp.add_doubles(list(map(float, native.flatten()))),
-                    'b_scale': bp.add_bytes(bytes([scale] * n)),
-                    'b_bjd': bp.add_doubles(list(map(float, bjd.flatten()))),
-                    'b_flux': bp.add_doubles(list(map(float, flux.flatten()))),
-                    'b_ferr': bp.add_doubles(list(map(float, err.flatten()))),
-                }
-                InteropRecord.objects.get_or_create(
-                    source=InteropRecord.SOURCE_ASTRA,
-                    external_id=lc_id,
-                    content_type=ContentType.objects.get_for_model(lc),
-                    defaults={'object_id': lc.pk},
-                )
+            by_source: dict[str, list[tuple[LightCurve, str]]] = {}
+            for lc in LightCurve.objects.filter(star=star, project=project).order_by('pk'):
+                source, filter_name = _lc_source_and_filter(lc)
+                by_source.setdefault(source, []).append((lc, filter_name))
+            for source, members in by_source.items():
+                entry = _lightcurve_entry(members, bp)
+                if entry is not None:
+                    photometry_out['lightcurves'][source] = entry
 
         if opts.include_sed_models:
             observed_for_sed = (
@@ -283,10 +331,15 @@ def export_astra_package(project, star_ids: list[int], options: ExportOptions | 
 
         if opts.include_lc_fits:
             for analysis in Analysis.objects.filter(star=star, category=AnalysisCategory.LIGHTCURVE_FIT):
-                source = analysis.lightcurve.passband if analysis.lightcurve_id else f'lc-fit-{analysis.pk}'
+                if analysis.lightcurve_id:
+                    source, filter_name = _lc_source_and_filter(analysis.lightcurve)
+                else:
+                    source, filter_name = f'lc-fit-{analysis.pk}', ''
                 photometry_out['lcFits'].setdefault(source, [])
                 lc_entry = _analysis_to_lc_fit(analysis, bp)
                 if lc_entry:
+                    if filter_name:
+                        lc_entry['filter'] = filter_name
                     photometry_out['lcFits'][source].append(lc_entry)
 
         if opts.include_photometry or opts.include_lightcurves or opts.include_sed_models or opts.include_lc_fits:
@@ -309,47 +362,23 @@ def export_astra_package(project, star_ids: list[int], options: ExportOptions | 
     )
 
 
-def _analysis_to_spectral_fit(analysis: Analysis, bp: BlobPool) -> dict | None:
+def _analysis_to_spectral_fits(analysis: Analysis, bp: BlobPool) -> list[dict]:
     try:
         data = read2dict(analysis.datafile.path)
     except Exception:
-        return None
-    model = data.get('MODEL', {}).get('model') if isinstance(data.get('MODEL'), dict) else None
-    entry = {
-        'id': _external_id(analysis),
-        'isBestFit': analysis.is_best_fit,
-    }
-    if model is not None and hasattr(model, 'dtype'):
-        wl = model['wavelength'] if 'wavelength' in model.dtype.names else model[model.dtype.names[0]]
-        fl = model['flux'] if 'flux' in model.dtype.names else model[model.dtype.names[1]]
-        entry['b_modelWl'] = bp.add_doubles(list(map(float, wl)))
-        entry['b_modelFlux'] = bp.add_doubles(list(map(float, fl)))
-    params = data.get('PARAMETERS', {})
-    if isinstance(params, dict):
-        spectral_map = {
-            'teff': ('teff', 'teffErr'),
-            'logg': ('logg', 'loggErr'),
-            'he': ('he', 'heErr'),
-            'vsini': ('vsini', 'vsiniErr'),
-            'rv': ('rv', 'rvErr'),
-            'metal': ('metal', 'metalErr'),
-            'macro': ('macro', 'macroErr'),
-            'micro': ('micro', 'microErr'),
-            'z': ('metal', 'metalErr'),
-        }
-        for key, (val_key, err_key) in spectral_map.items():
-            if key not in params:
-                continue
-            value, err_l, err_u = errors_from_aots_raw(params[key])
-            write_astra_param(
-                entry,
-                value_key=val_key,
-                err_key=err_key,
-                value=value,
-                err_l=err_l,
-                err_u=err_u,
-            )
-    return entry
+        return []
+    external_ids = dict(
+        InteropSubFitRecord.objects.filter(
+            analysis=analysis, source=InteropSubFitRecord.SOURCE_ASTRA,
+        ).values_list('fit_id', 'external_id')
+    )
+    return spectral_fits_from_data(
+        data,
+        bp,
+        legacy_id=_external_id(analysis),
+        legacy_is_best=analysis.is_best_fit,
+        external_ids=external_ids,
+    )
 
 
 def _analysis_to_lc_fit(analysis: Analysis, bp: BlobPool) -> dict | None:

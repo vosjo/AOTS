@@ -5,6 +5,7 @@ from __future__ import annotations
 ASTRA_TO_AOTS = {
     'K': ('k', 1),
     'rvK': ('k', 1),
+    'K2': ('k', 2),
     'gamma': ('v0', 1),
     'rvGamma': ('v0', 1),
     'period': ('p', 0),

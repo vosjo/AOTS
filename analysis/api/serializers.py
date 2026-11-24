@@ -193,17 +193,34 @@ class AnalysisDetailSerializer(AnalysisListSerializer):
     def get_related_analyses(self, obj):
         if not obj.star_id:
             return []
-        related = Analysis.objects.filter(star_id=obj.star_id).order_by('category', 'name')
+        related = (
+            Analysis.objects.filter(star_id=obj.star_id)
+            .select_related('spectrum', 'lightcurve')
+            .order_by('category', 'name', 'pk')
+        )
         return [
             {
                 'pk': item.pk,
                 'name': item.name,
+                'detail': self._related_detail(item),
                 'category': item.category,
                 'category_label': category_label(item.category),
                 'is_current': item.pk == obj.pk,
             }
             for item in related
         ]
+
+    @staticmethod
+    def _related_detail(item) -> str:
+        """Tells apart same-named analyses, e.g. spectral fits of different spectra."""
+        if item.spectrum is not None and item.spectrum.hjd:
+            from astropy.time import Time
+
+            when = Time(item.spectrum.hjd, format='jd').iso[:16]
+            return f'{item.spectrum.instrument} · {when}' if item.spectrum.instrument else when
+        if item.lightcurve is not None:
+            return item.lightcurve.instrument or item.lightcurve.passband or ''
+        return ''
 
     def get_related_by_category(self, obj):
         if not obj.category:

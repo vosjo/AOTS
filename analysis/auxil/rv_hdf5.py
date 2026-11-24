@@ -96,7 +96,27 @@ def _table_from_columns(columns: dict[str, np.ndarray]) -> dict[str, np.ndarray]
     }
     if err_key:
         result['err_formal'] = np.asarray(columns[err_key], dtype=float)
+    # Optional columns: systematic error, SB2 component (1 = primary,
+    # 2 = secondary) and flagged points (excluded from fits, as in ASTRA).
+    if 'err_sys' in lower:
+        result['err_sys'] = np.asarray(columns[lower['err_sys']], dtype=float)
+    if 'component' in lower:
+        result['component'] = np.asarray(columns[lower['component']], dtype=int)
+    if 'flagged' in lower:
+        result['flagged'] = np.asarray(columns[lower['flagged']], dtype=float) != 0
     return result
+
+
+def total_rv_error(mtable: dict[str, np.ndarray]) -> np.ndarray | None:
+    """Formal and systematic RV errors combined in quadrature (as ASTRA does)."""
+    formal = mtable.get('err_formal')
+    systematic = mtable.get('err_sys')
+    if formal is None and systematic is None:
+        return None
+    n = len(mtable['rv'])
+    formal = np.zeros(n) if formal is None else formal
+    systematic = np.zeros(n) if systematic is None else systematic
+    return np.hypot(formal, systematic)
 
 
 def _scan_datasets_block(block: dict) -> dict[str, np.ndarray] | None:

@@ -15,6 +15,11 @@ def _is_finite(value: Any) -> bool:
         return False
 
 
+def finite_astra_value(value: Any) -> float | None:
+    """ASTRA JSON value as float, or None when unset (missing, null or NaN)."""
+    return float(value) if _is_finite(value) else None
+
+
 def nearly_symmetric(
     err_l: float,
     err_u: float,

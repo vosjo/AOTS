@@ -5,6 +5,7 @@ import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppButton from '@/components/AppButton.vue'
 import BokehPlot from '@/components/BokehPlot.vue'
+import ExpandablePlot from '@/components/ExpandablePlot.vue'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { confirmAction } from '@/composables/useConfirm'
@@ -35,6 +36,7 @@ interface AnalysisParameter {
 interface RelatedAnalysis {
   pk: number
   name: string
+  detail: string
   category_label: string
   is_current: boolean
 }
@@ -280,7 +282,39 @@ const analysisDownloadName = computed(() => {
 
 const histPlotKeys = computed(() => {
   if (!plots.value) return []
-  return Object.keys(plots.value).filter((key) => key !== 'fit' && key !== 'oc')
+  return Object.keys(plots.value).filter((key) => !['fit', 'fit_phase', 'oc'].includes(key))
+})
+
+// Related analyses of the star, grouped under their category (order from the API).
+const relatedGroups = computed(() => {
+  const groups: { label: string; items: RelatedAnalysis[] }[] = []
+  for (const item of analysis.value?.related_analyses ?? []) {
+    let group = groups.find((g) => g.label === item.category_label)
+    if (!group) {
+      group = { label: item.category_label, items: [] }
+      groups.push(group)
+    }
+    group.items.push(item)
+  }
+  return groups
+})
+
+// RV curves with a complete orbit can be shown folded on phase (default, as in ASTRA).
+const PLOT_VIEWS = [
+  { value: 'phase', label: 'Phase' },
+  { value: 'time', label: 'Time' },
+] as const
+const plotView = ref<'phase' | 'time'>('phase')
+
+const fitPlotItem = computed(() => {
+  if (plotView.value === 'phase' && plots.value?.fit_phase) return plots.value.fit_phase.item
+  return plots.value?.fit?.item ?? null
+})
+
+const fitPlotTitle = computed(() => {
+  const fit = displayFits.value.find((f) => f.id === selectedFitId.value)
+  const category = analysis.value?.category_label ?? 'Analysis'
+  return fit ? `${category} — ${fit.label}` : category
 })
 
 watch(analysis, (value) => {
@@ -436,18 +470,33 @@ async function onFitFileSelected(event: Event) {
         >
           {{ star.name }}
         </h3>
-        <ul class="space-y-0.5">
-          <li v-for="item in analysis.related_analyses" :key="item.pk">
-            <RouterLink
-              :to="`/w/${projectSlug}/analysis/analyses/${item.pk}/`"
-              class="block rounded px-1 py-0.5 hover:bg-aots-surface-muted/60"
-              :class="item.is_current ? 'bg-aots-highlight text-aots-brand' : ''"
+        <div
+          v-for="group in relatedGroups"
+          :key="group.label"
+          class="mt-2 first:mt-0"
+        >
+          <h4 class="mb-0.5 px-1 text-[0.7rem] font-semibold uppercase tracking-wide text-aots-muted">
+            {{ group.label }}
+          </h4>
+          <ul class="space-y-0.5">
+            <li
+              v-for="item in group.items"
+              :key="item.pk"
             >
-              <template v-if="item.is_current">— {{ item.category_label }} —</template>
-              <template v-else>{{ item.category_label }} · {{ item.name }}</template>
-            </RouterLink>
-          </li>
-        </ul>
+              <RouterLink
+                :to="`/w/${projectSlug}/analysis/analyses/${item.pk}/`"
+                class="block rounded px-1 py-0.5 hover:bg-aots-surface-muted/60"
+                :class="item.is_current ? 'bg-aots-highlight text-aots-brand font-medium' : ''"
+                :aria-current="item.is_current ? 'page' : undefined"
+              >
+                <span class="block truncate" :title="item.name">{{ item.name }}</span>
+                <span v-if="item.detail" class="block truncate text-aots-muted" :title="item.detail">
+                  {{ item.detail }}
+                </span>
+              </RouterLink>
+            </li>
+          </ul>
+        </div>
       </div>
 
       <div v-if="analysis.related_by_category.length">
@@ -462,10 +511,10 @@ async function onFitFileSelected(event: Event) {
             <RouterLink
               :to="`/w/${projectSlug}/analysis/analyses/${item.pk}/`"
               class="block rounded px-1 py-0.5 hover:bg-aots-surface-muted/60"
-              :class="item.is_current ? 'bg-aots-highlight text-aots-brand' : ''"
+              :class="item.is_current ? 'bg-aots-highlight text-aots-brand font-medium' : ''"
+              :aria-current="item.is_current ? 'page' : undefined"
             >
-              <template v-if="item.is_current">— {{ item.star_name }} —</template>
-              <template v-else>{{ item.star_name }} · {{ item.name }}</template>
+              {{ item.star_name }} · {{ item.name }}
             </RouterLink>
           </li>
         </ul>
@@ -620,8 +669,35 @@ async function onFitFileSelected(event: Event) {
               </AppButton>
             </div>
           </div>
-          <div v-if="plots?.fit" class="w-full max-w-full min-w-0">
-            <BokehPlot compact :item="plots.fit.item" />
+          <div v-if="fitPlotItem" class="w-full max-w-full min-w-0">
+            <ExpandablePlot
+              compact
+              :item="fitPlotItem"
+              :title="fitPlotTitle"
+            >
+              <template
+                v-if="plots?.fit_phase"
+                #controls
+              >
+                <div
+                  class="inline-flex overflow-hidden rounded-md border border-aots text-xs"
+                  role="group"
+                  aria-label="Plot x axis"
+                >
+                  <button
+                    v-for="option in PLOT_VIEWS"
+                    :key="option.value"
+                    type="button"
+                    class="px-2.5 py-1 transition-colors"
+                    :class="plotView === option.value ? 'bg-aots-nav-active text-aots-strong' : 'text-aots-muted hover:bg-aots-nav'"
+                    :aria-pressed="plotView === option.value"
+                    @click="plotView = option.value"
+                  >
+                    {{ option.label }}
+                  </button>
+                </div>
+              </template>
+            </ExpandablePlot>
           </div>
           <div v-if="plots?.oc" class="w-full max-w-full min-w-0">
             <BokehPlot compact :item="plots.oc.item" />

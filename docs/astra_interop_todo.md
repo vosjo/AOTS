@@ -13,9 +13,19 @@ See also: [interoperability.md](interoperability.md)
 
 Recent ASTRA builds add optional asymmetric fit errors (`*ErrUp`/`*ErrDown`) on RV,
 spectral, and LC fits. AOTS export/import maps these to HDF5 `err_l`/`err_u`.
-AOTS now exports `tRefBJD`/`tRefMJD` and aligns `phi` from `t0`; ASTRA reads
-`tRef*` on import (StarPackage) and preserves it when already set.
-Remaining RV phase-plot issues after **DB reload** still need Priority 1 below.
+AOTS exports `tRefBJD`/`tRefMJD` and aligns `phi` from `t0`. Upstream ASTRA
+(checked at `b723701`, 2026-11-16) does **not** read `tRef*` from packages:
+`rvCurveFromJson()` calls `updateFitReferences()`, which sets the reference to
+the earliest RV point — the same epoch AOTS uses, so imported phases match.
+A patch that reads `tRef*` in `StarPackage.cpp` exists only on the local ASTRA
+branch `rv-tref-serialization` (not upstream).
+
+ASTRA 0.8+ also exports SB2 RV data (`component`, `K2`) and two-component
+spectral fits (`nComp`, `teff2`, …); AOTS converts both, see
+[interoperability.md](interoperability.md).
+
+**ASTRA source layout:** ASTRA's restructuring (`6d80058`) moved most files;
+the paths below are updated to the new layout.
 
 ---
 
@@ -34,7 +44,7 @@ Remaining RV phase-plot issues after **DB reload** still need Priority 1 below.
   folded plot.
 - **AOTS workaround:** `phi` is derived from AOTS `t0` on export; that alone is
   not enough when `_tRefBJD` is missing (point phases depend on the reference epoch).
-- **Status:** explicitly proposed, not yet implemented
+- **Status:** done upstream — the DB loader adds points before fits, and `RadialVelocityCurve::addRVFit()` (`src/rv/RadialVelocity.cpp`) calls `updateFitReferences()`
 
 ### 2. Persist reference epoch (structural fix)
 
@@ -48,13 +58,13 @@ Remaining RV phase-plot issues after **DB reload** still need Priority 1 below.
 
 ### 3. `Star::setRVCurve()` should set `_RVLoaded = true`
 
-- **File:** `src/models/Star.cpp`
+- **File:** `src/core/Star.cpp`
 - **Change:** In `setRVCurve()`, set `_RVLoaded = true` after assigning the curve.
 - **Problem:** After a `.astra` import, the star has a valid in-memory curve
   (including `tRef`), but `getRVCurve()` reloads from the DB when
   `_RVLoaded == false` and overwrites it — the reference epoch is lost.
 - **AOTS workaround:** none
-- **Status:** identified during debugging; implicitly relevant for item 1
+- **Status:** still open at `b723701` (`setRVCurve()` does not set `_RVLoaded`)
 
 ---
 
@@ -62,18 +72,18 @@ Remaining RV phase-plot issues after **DB reload** still need Priority 1 below.
 
 ### 4. Derive BJD → MJD in `Time`
 
-- **File:** `src/models/Time.cpp` (`propagateOffsets()` or `setBJD()`)
+- **File:** `src/core/Time.cpp` (`propagateOffsets()` or `setBJD()`)
 - **Change:** When BJD is set, optionally set `mjd ≈ bjd - 2400000.5` (with clear
   semantics; BJD→MJD is not a pure constant offset without barycentric correction,
   but is often sufficient for table display).
 - **Problem:** The MJD column in “RV Points” shows “-” even when BJD is present
   (`getMJD() > 0` fails; `propagateOffsets()` only converts JD ↔ MJD).
 - **AOTS workaround:** `mjd` is included in RV export (`interop/rv_export.py`)
-- **Status:** root cause analysed; ASTRA fix optional/cleaner
+- **Status:** still open at `b723701` (`Time` only converts JD ↔ MJD); ASTRA fix optional/cleaner
 
 ### 5. Imported stars: wire RV loaders after import
 
-- **File:** `src/io/StarShare.cpp` (after `project->addStar(star)`)
+- **File:** `src/io/ui/StarShare.cpp` (after `project->addStar(star)`)
 - **Change:** For imported stars, set the same `setRVLoader` /
   `setRVCurveFactory` callbacks as in `ApplicationController::openProject()`.
 - **Problem:** Imported stars behave differently from stars loaded from the DB
@@ -100,7 +110,7 @@ instead uses a `sedModels[]` carrier with `observed[]` (see
 
 ### 7. Fallback in `SEDFitDialog`: `points` → canonical SED points
 
-- **File:** `src/views/tools/SEDFitDialog.cpp` → `ensureCanonicalPhotometryPoints()`
+- **File:** `src/sed/ui/SEDFitDialog.cpp` → `ensureCanonicalPhotometryPoints()`
 - **Change:** When no SED points / `observed` are present, seed from
   `photometry.points`.
 - **Problem:** Helps with older packages without the `sedModels` carrier.
@@ -133,7 +143,7 @@ instead uses a `sedModels[]` carrier with `observed[]` (see
 
 | # | Topic | Urgency | AOTS workaround? |
 |---|--------|---------|------------------|
-| 1 | `updateFitReferences()` on RV DB load | high | partial (`phi`) |
+| 1 | `updateFitReferences()` on RV DB load | done upstream | — |
 | 2 | Persist `tRef` | medium (structural) | partial |
 | 3 | `_RVLoaded` in `setRVCurve()` | medium | no |
 | 4 | BJD→MJD in `Time` | low | yes (`mjd` export) |

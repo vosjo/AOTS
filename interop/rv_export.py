@@ -27,6 +27,7 @@ from interop.rv_time import (
 AOTS_RV_TO_ASTRA = {
     'k': ('K', 'KErr'),
     'k1': ('K', 'KErr'),
+    'k2': ('K2', 'K2Err'),
     'p': ('period', 'periodErr'),
     'v0': ('gamma', 'gammaErr'),
     'v01': ('gamma', 'gammaErr'),
@@ -238,6 +239,10 @@ def _points_from_table(
     else:
         errs = np.asarray(errs, dtype=float)
 
+    components = mtable.get('component')
+    err_sys = mtable.get('err_sys')
+    flagged = mtable.get('flagged')
+
     if time_scale is None:
         time_scale = guess_time_scale(times, xpar=xpar, xlabel=xlabel)
 
@@ -245,7 +250,7 @@ def _points_from_table(
     for idx in range(len(times)):
         if not np.isfinite(times[idx]) or not np.isfinite(rvs[idx]):
             continue
-        points.append({
+        point = {
             'id': str(uuid.uuid4()),
             'rv': float(rvs[idx]),
             'errFormal': float(errs[idx] if idx < len(errs) else 0),
@@ -256,7 +261,14 @@ def _points_from_table(
                 xlabel=xlabel,
             ),
             'source': 'AOTS',
-        })
+        }
+        if components is not None and idx < len(components):
+            point['component'] = 2 if int(components[idx]) == 2 else 1
+        if err_sys is not None and idx < len(err_sys):
+            point['errSys'] = float(err_sys[idx])
+        if flagged is not None and idx < len(flagged):
+            point['flagged'] = bool(flagged[idx])
+        points.append(point)
     return points
 
 

@@ -11,6 +11,16 @@ from AOTS.task_metadata import register_task
 logger = logging.getLogger('AOTS.tasks')
 
 
+def _apply_in_process(task, args, kwargs):
+    # throw=False: a failing task reports FAILURE through its result, as on a
+    # worker, instead of raising here (that used to look like a dispatch error
+    # and re-ran the whole task).
+    result = task.apply(args=args, kwargs=kwargs, throw=False)
+    if result.failed():
+        logger.error('Task %s failed:\n%s', task.name, result.traceback)
+    return result
+
+
 def run_task(
     task,
     *args,
@@ -28,19 +38,19 @@ def run_task(
         return task(*args, **kwargs), None
 
     eager = getattr(settings, 'CELERY_TASK_ALWAYS_EAGER', False)
-    try:
-        if eager:
-            logger.debug('Running task %s eagerly (in-process)', task.name)
-            async_result = task.apply(args=args, kwargs=kwargs)
-        else:
+    if eager:
+        logger.debug('Running task %s eagerly (in-process)', task.name)
+        async_result = _apply_in_process(task, args, kwargs)
+    else:
+        try:
             async_result = task.delay(*args, **kwargs)
-    except Exception as exc:
-        logger.warning(
-            'Async task dispatch failed (%s); running %s synchronously',
-            exc,
-            task.name,
-        )
-        async_result = task.apply(args=args, kwargs=kwargs)
+        except Exception as exc:
+            logger.warning(
+                'Async task dispatch failed (%s); running %s synchronously',
+                exc,
+                task.name,
+            )
+            async_result = _apply_in_process(task, args, kwargs)
 
     if owner_user_id is not None:
         register_task(

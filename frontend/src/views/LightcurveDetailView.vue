@@ -146,6 +146,8 @@ watch([lc, pk], ([data, id]) => {
   } else {
     formPeriod.value = ''
   }
+  // Fold right away with the star's period instead of waiting for a click.
+  updatePhasePlot()
 }, { immediate: true })
 
 function updatePhasePlot() {

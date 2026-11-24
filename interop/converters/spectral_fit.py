@@ -10,8 +10,83 @@ import numpy as np
 
 from analysis.auxil.multi_fit_hdf5 import write_multi_fit_v2
 from analysis.auxil.sed_hdf5 import apply_sed_axis_attrs
-from interop.astra_errors import read_astra_param_errors
+from interop.astra_errors import finite_astra_value, read_astra_param_errors
 from interop.blob_pool import BlobReader
+
+# AOTS parameter base -> (ASTRA value key, ASTRA error key, unit). For the
+# second component of a two-component fit ASTRA appends "2" to both keys.
+SPECTRAL_PARAM_MAP = {
+    'teff': ('teff', 'teffErr', 'K'),
+    'logg': ('logg', 'loggErr', 'dex'),
+    'he': ('he', 'heErr', ''),
+    'vsini': ('vsini', 'vsiniErr', 'km/s'),
+    'rv': ('rv', 'rvErr', 'km/s'),
+    'metal': ('metal', 'metalErr', 'dex'),
+    'macro': ('macro', 'macroErr', 'km/s'),
+    'micro': ('micro', 'microErr', 'km/s'),
+}
+
+# Surface ratio of the two components (two-component fits only).
+SURFACE_RATIO_PARAM = 'surface_ratio'
+
+# MODEL dataset names for two-component fits. The light fraction is stored as
+# "auxiliary" so plots skip it but it survives container merges and export.
+COMPONENT_MODEL_NAMES = ('component_1', 'component_2')
+LIGHT_FRACTION_MODEL_NAME = 'light_fraction_1'
+
+
+def _astra_param(fit: dict, value_key: str, err_key: str, unit: str):
+    value = finite_astra_value(fit.get(value_key))
+    if value is None:
+        return None
+    _, err_l, err_u = read_astra_param_errors(fit, err_key)
+    return value, err_l, err_u, unit
+
+
+def spectral_fit_component_count(fit: dict) -> int:
+    try:
+        return 2 if int(fit.get('nComp') or 1) >= 2 else 1
+    except (TypeError, ValueError):
+        return 1
+
+
+def _spectral_parameters(fit: dict) -> dict[str, tuple]:
+    two_comp = spectral_fit_component_count(fit) == 2
+    parameters: dict[str, tuple] = {}
+    for pname, (vkey, ekey, unit) in SPECTRAL_PARAM_MAP.items():
+        record = _astra_param(fit, vkey, ekey, unit)
+        if record is not None:
+            parameters[f'{pname}1' if two_comp else pname] = record
+        if two_comp:
+            record = _astra_param(fit, f'{vkey}2', f'{vkey}2Err', unit)
+            if record is not None:
+                parameters[f'{pname}2'] = record
+    if two_comp:
+        record = _astra_param(fit, 'surRatio', 'surRatioErr', '')
+        if record is not None:
+            parameters[SURFACE_RATIO_PARAM] = record
+    return parameters
+
+
+def _component_models(fit: dict, reader: BlobReader, model_wl: np.ndarray) -> dict:
+    model: dict = {}
+    if spectral_fit_component_count(fit) != 2 or not len(model_wl):
+        return model
+    series = (
+        (COMPONENT_MODEL_NAMES[0], 'b_modelC1', 'continuous', 'Component 1'),
+        (COMPONENT_MODEL_NAMES[1], 'b_modelC2', 'continuous', 'Component 2'),
+        (LIGHT_FRACTION_MODEL_NAME, 'b_lightC1', 'auxiliary', 'Light fraction (component 1)'),
+    )
+    for name, blob_key, datatype, label in series:
+        values = np.asarray(reader.get_doubles(fit.get(blob_key, -1)), dtype=float)
+        n = min(len(values), len(model_wl))
+        if n:
+            model[name] = {
+                'data': (model_wl[:n], values[:n], None),
+                'datatype': datatype,
+                'label': label,
+            }
+    return model
 
 
 def build_spectral_fit_hdf5(
@@ -56,24 +131,9 @@ def build_spectral_fit_hdf5(
     model = {}
     if len(model_wl) and len(model_flux):
         model['model'] = (model_wl, model_flux, None)
+        model.update(_component_models(fit, reader, model_wl))
 
-    param_map = {
-        'teff': ('teff', 'teffErr', 'K'),
-        'logg': ('logg', 'loggErr', 'dex'),
-        'he': ('he', 'heErr', ''),
-        'vsini': ('vsini', 'vsiniErr', 'km/s'),
-        'rv': ('rv', 'rvErr', 'km/s'),
-        'metal': ('metal', 'metalErr', 'dex'),
-        'macro': ('macro', 'macroErr', 'km/s'),
-        'micro': ('micro', 'microErr', 'km/s'),
-    }
-    parameters: dict[str, tuple] = {}
-    for pname, (vkey, ekey, unit) in param_map.items():
-        if vkey not in fit:
-            continue
-        value = float(fit.get(vkey, 0) or 0)
-        _, err_l, err_u = read_astra_param_errors(fit, ekey)
-        parameters[pname] = (value, err_l, err_u, unit)
+    parameters = _spectral_parameters(fit)
 
     fit_id = fit.get('id') or str(uuid.uuid4())
     fits = [{

@@ -396,6 +396,14 @@
             and radial velocity (<code class="text-sm">rv</code>, <code class="text-sm">vrad</code>, …),
             plus optional formal errors. Measurements-only files (no parameters) are valid.
             Multi-component curves can use several DATA/MODEL datasets (e.g. primary and secondary).
+            For double-lined binaries (SB2), add an optional <code class="text-sm">component</code> column
+            to <code class="text-sm">DATA/measurements</code> (1 = primary, 2 = secondary) and store the
+            secondary semi-amplitude as <code class="text-sm">k2</code>; the plot then shows both stars separately.
+            Optional <code class="text-sm">err_sys</code> (added to <code class="text-sm">err_formal</code> in quadrature)
+            and <code class="text-sm">flagged</code> (0/1, shown hollow) columns are supported. Fits without a stored model
+            get a Keplerian curve from <code class="text-sm">p</code>, <code class="text-sm">t0</code> (phase 0, periastron for
+            eccentric orbits), <code class="text-sm">e</code>, <code class="text-sm">omega</code>, <code class="text-sm">k1</code>/<code class="text-sm">k2</code>
+            and <code class="text-sm">v01</code>, and can be shown folded on phase.
           </p>
         </div>
         <div class="space-y-2">
@@ -404,6 +412,10 @@
             Observed spectrum in <code class="text-sm">DATA/</code>, model in
             <code class="text-sm">FITS/&lt;id&gt;/MODEL/</code>, atmosphere parameters in
             <code class="text-sm">PARAMETERS/</code>.
+            Two-component fits suffix the stellar parameters with the component
+            (<code class="text-sm">teff1</code>, <code class="text-sm">teff2</code>, <code class="text-sm">logg1</code>, …)
+            and may add <code class="text-sm">surface_ratio</code> plus the per-component models
+            <code class="text-sm">component_1</code> and <code class="text-sm">component_2</code> in <code class="text-sm">MODEL/</code>.
           </p>
         </div>
         <div class="space-y-2">

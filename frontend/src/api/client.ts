@@ -30,6 +30,10 @@ export function formatApiError(error: unknown): string {
   if (error && typeof error === 'object') {
     const err = error as { data?: unknown; message?: string; statusCode?: number; status?: number }
     const status = err.statusCode ?? err.status
+    // Django debug pages and proxy error pages are HTML, not a message.
+    if (typeof err.data === 'string' && /^\s*<(!doctype|html)/i.test(err.data)) {
+      return `Server error${status ? ` (HTTP ${status})` : ''}. Details are in the server log.`
+    }
     if (typeof err.data === 'string' && err.data.trim()) {
       return status === 403 ? err.data : err.data
     }

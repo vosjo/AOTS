@@ -67,10 +67,9 @@ def astra_import_api(request):
 @permission_classes([IsAuthenticated])
 def astra_import_status_api(request, task_id):
     task_id = str(task_id)
-    result = AsyncResult(task_id)
     if not user_may_view_task(request.user, task_id):
         return Response({'detail': 'Forbidden.'}, status=status.HTTP_403_FORBIDDEN)
-    return Response(build_task_status_payload(result))
+    return Response(build_task_status_payload(task_id))
 
 
 @api_view(['GET'])

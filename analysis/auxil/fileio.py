@@ -1,6 +1,7 @@
 import os
 
 import astropy
+import astropy.io.misc.hdf5  # noqa: F401 - not loaded by "import astropy"
 import h5py
 
 
@@ -34,6 +35,12 @@ def read2dict(filename):
                 # else:
                 # res[name] = grp.value
 
+                if grp.dtype.names is None:
+                    # Scalars and plain arrays (e.g. ISIS SED results) are not
+                    # tables; astropy refuses them, so return the raw value.
+                    value = grp[()]
+                    res[name] = value.decode('utf-8') if isinstance(value, bytes) else value
+                    continue
                 res[name] = astropy.io.misc.hdf5.read_table_hdf5(grp, path=None, character_as_bytes=False)
 
         # -- read all the attributes

@@ -55,6 +55,36 @@ def get_attr(dataset, attr, default=None):
         return attr
 
 
+# Okabe–Ito colours: distinct for colour-blind readers and on both themes.
+MODEL_COLORS = ('#D55E00', '#0072B2', '#E69F00', '#CC79A7', '#009E73', '#56B4E9')
+DATA_EXTRA_COLORS = ('#009E73', '#CC79A7', '#56B4E9')
+PLOTTED_DATATYPES = ('continuous', 'discrete')
+
+
+def _plotted_items(group):
+    """Drawn datasets of a DATA/MODEL group, the total model first (h5py sorts by name)."""
+    items = [
+        (name, dataset) for name, dataset in group.items()
+        if get_attr(dataset, 'datatype', None) in PLOTTED_DATATYPES
+    ]
+    return sorted(items, key=lambda item: item[0] != 'model')
+
+
+def _series_style(name, index, mode, plot_theme):
+    """Colour and dash for a series: observations neutral, models in palette colours."""
+    if mode == 'DATA':
+        color = plot_theme.star_line if index == 0 else DATA_EXTRA_COLORS[(index - 1) % len(DATA_EXTRA_COLORS)]
+        return color, 'solid'
+    # Per-component models (two-component spectral fits) are dashed.
+    dash = 'dashed' if name.startswith('component_') else 'solid'
+    return MODEL_COLORS[index % len(MODEL_COLORS)], dash
+
+
+def _enable_legend_toggle(fig):
+    if fig.legend:
+        fig.legend.click_policy = 'hide'
+
+
 def _axis_types(hdf, category=None):
     """Resolve Bokeh axis types; RV curves must stay linear (negative RVs, phase)."""
     from analysis.categories import AnalysisCategory
@@ -107,13 +137,15 @@ def plot_generic(datafile, *, theme=None, category=None, fit_id=None):
         x_axis_type=xscale,
         y_axis_type=yscale,
     )
-    colors = ["red", "blue", "green"]
+    plot_theme = resolve_bokeh_theme(theme)
 
     def plot(data, mode="DATA"):
-        for i, (name, dataset) in enumerate(data.items()):
-            color = colors[i % len(colors)]
+        # Other datatypes (e.g. "auxiliary" light fractions) are stored, not drawn.
+        for i, (name, dataset) in enumerate(_plotted_items(data)):
+            color, line_dash = _series_style(name, i, mode, plot_theme)
             xpar = get_attr(dataset, "xpar", "x")
             ypar = get_attr(dataset, "ypar", "y")
+            legend = get_attr(dataset, 'label', None) or name
 
             lim = [
                 get_attr(dataset, "xmin", -np.inf),
@@ -122,35 +154,23 @@ def plot_generic(datafile, *, theme=None, category=None, fit_id=None):
             s = np.where((dataset[xpar] > lim[0]) & (dataset[xpar] < lim[1]))
 
             if get_attr(dataset, "datatype", None) == "continuous":
-                line_dash = "dashed" if mode == "DATA" else "solid"
                 fig.line(
                     dataset[xpar][s],
                     dataset[ypar][s],
                     color=color,
                     line_dash=line_dash,
-                    legend_label=name,
+                    legend_label=legend,
                 )
+                continue
 
-            elif get_attr(dataset, "datatype", None) == "discrete" and mode == "DATA":
-                fig.scatter(
-                    dataset[xpar][s],
-                    dataset[ypar][s],
-                    marker="circle",
-                    color=color,
-                    legend_label=name,
-                    size=6,
-                )
-
-            elif get_attr(dataset, "datatype", None) == "discrete" and mode == "MODEL":
-                fig.scatter(
-                    dataset[xpar][s],
-                    dataset[ypar][s],
-                    marker="x",
-                    color=color,
-                    legend_label=name,
-                    size=8,
-                )
-
+            fig.scatter(
+                dataset[xpar][s],
+                dataset[ypar][s],
+                marker="circle" if mode == "DATA" else "x",
+                color=color,
+                legend_label=legend,
+                size=6 if mode == "DATA" else 8,
+            )
             if ypar + "_err" in dataset.dtype.names:
                 plot_errorbars(
                     fig,
@@ -158,6 +178,7 @@ def plot_generic(datafile, *, theme=None, category=None, fit_id=None):
                     dataset[ypar],
                     dataset[ypar + "_err"],
                     color=color,
+                    legend_label=legend,
                 )
 
     # -- plot the data
@@ -170,6 +191,7 @@ def plot_generic(datafile, *, theme=None, category=None, fit_id=None):
     if models is not None:
         plot(models, mode="MODEL")
 
+    _enable_legend_toggle(fig)
     fig.toolbar.logo = None
     fig.yaxis.axis_label = y_label
     fig.xaxis.axis_label = x_label
@@ -204,14 +226,14 @@ def plot_generic_large(datafile, *, theme=None, category=None, fit_id=None):
         x_axis_type=xscale,
         y_axis_type=yscale,
     )
-    colors = ["red", "blue", "green"]
+    plot_theme = resolve_bokeh_theme(theme)
 
     # -- plot the data
     if "DATA" in hdf:
         data = hdf["DATA"]
 
-        for i, (name, dataset) in enumerate(data.items()):
-            color = colors[i % len(colors)]
+        for i, (name, dataset) in enumerate(_plotted_items(data)):
+            color, line_dash = _series_style(name, i, 'DATA', plot_theme)
             xpar = get_attr(dataset, "xpar", "x")
             ypar = get_attr(dataset, "ypar", "y")
             legend = get_attr(dataset, 'label', None) or name
@@ -224,7 +246,7 @@ def plot_generic_large(datafile, *, theme=None, category=None, fit_id=None):
                     dataset[xpar],
                     dataset[ypar],
                     color=color,
-                    line_dash="dashed",
+                    line_dash=line_dash,
                     legend_label=legend,
                 )
 
@@ -244,7 +266,7 @@ def plot_generic_large(datafile, *, theme=None, category=None, fit_id=None):
                     color=color,
                     source=bokehsource,
                     size=7,
-                    legend_label=name,
+                    legend_label=legend,
                 )
 
                 tooltips = [(x_label, "@" + name + "_x")]
@@ -263,6 +285,7 @@ def plot_generic_large(datafile, *, theme=None, category=None, fit_id=None):
                         dataset[ypar + "_err"],
                         line_width=1,
                         color=color,
+                        legend_label=legend,
                     )
                 else:
                     tooltips += [(y_label, "@" + name + "_y")]
@@ -270,22 +293,23 @@ def plot_generic_large(datafile, *, theme=None, category=None, fit_id=None):
                 hover_tool = themed_field_hover_tool(
                     renderers=[rend],
                     tooltips=tooltips,
-                    theme=resolve_bokeh_theme(theme),
+                    theme=plot_theme,
                 )
                 fig.add_tools(hover_tool)
 
     # -- plot the models (root MODEL or FITS/<id>/MODEL for multi-fit v2)
     models = _resolve_model_group(hdf, fit_id=fit_id)
     if models is not None:
-        for i, (name, dataset) in enumerate(models.items()):
-            color = colors[i % len(colors)]
+        for i, (name, dataset) in enumerate(_plotted_items(models)):
+            color, line_dash = _series_style(name, i, 'MODEL', plot_theme)
             xpar = get_attr(dataset, "xpar", "x")
             ypar = get_attr(dataset, "ypar", "y")
 
             legend = get_attr(dataset, 'label', None) or name
             if get_attr(dataset, "datatype", None) == "continuous":
                 fig.line(
-                    dataset[xpar], dataset[ypar], color=color, legend_label=legend
+                    dataset[xpar], dataset[ypar], color=color, line_dash=line_dash,
+                    line_width=1.5, legend_label=legend,
                 )
             elif get_attr(dataset, "datatype", None) == "discrete":
                 fig.scatter(
@@ -297,6 +321,7 @@ def plot_generic_large(datafile, *, theme=None, category=None, fit_id=None):
                     size=10,
                 )
 
+    _enable_legend_toggle(fig)
     fig.toolbar.logo = None
     fig.yaxis.axis_label = y_label
     fig.xaxis.axis_label = x_label
@@ -577,24 +602,59 @@ def plot_error_large(*, theme=None):
     return _finish_figure(fig, theme)
 
 
-def plot_rv_curve(datafile, *, theme=None, fit_id=None, large=False, category=None):
-    """Plot RV measurements and optional model curve from v2 or legacy layout."""
+# ASTRA's RV colours: primary points blue with a red model, secondary orange.
+RV_PRIMARY_POINTS = '#0072B2'
+RV_PRIMARY_MODEL = '#D55E00'
+RV_SECONDARY = '#E69F00'
+
+
+def _rv_orbit(data, fit_id, mtable):
+    from analysis.auxil.rv_hdf5 import get_fit_parameters_dict
+    from analysis.auxil.rv_model import rv_orbit_from_parameters
+
+    if not fit_id:
+        return None
+    times = mtable['time'] if mtable is not None else np.array([])
+    finite = times[np.isfinite(times)]
+    reference_time = float(finite.min()) if finite.size else None
+    return rv_orbit_from_parameters(
+        get_fit_parameters_dict(data, fit_id), reference_time=reference_time,
+    )
+
+
+def plot_rv_curve(datafile, *, theme=None, fit_id=None, large=False, category=None, folded=False):
+    """
+    Plot RV measurements and the selected fit over time, or folded on its phase.
+
+    Fits without a stored MODEL get a Keplerian curve computed from their
+    parameters. Returns None for ``folded`` when the fit has no usable orbit.
+    """
     from analysis.auxil.fileio import read2dict
     from analysis.auxil.rv_hdf5 import (
         get_best_fit_id,
         get_measurements_table,
         is_rv_curve_v2,
         list_rv_fits,
+        total_rv_error,
     )
+    from analysis.auxil.rv_model import model_time_grid, orbital_phase, rv_at_phase, rv_model
 
     data = read2dict(datafile)
-    fit_id = fit_id or get_best_fit_id(data)
+    if not is_rv_curve_v2(data):
+        if folded:
+            return None
+        return plot_generic_large(datafile, theme=theme, category=category) if large else plot_generic(datafile, theme=theme, category=category)
 
-    width = 800 if large else 600
-    height = 500 if large else 400
+    fit_id = fit_id or get_best_fit_id(data)
+    mtable = get_measurements_table(data)
+    orbit = _rv_orbit(data, fit_id, mtable)
+    if folded and orbit is None:
+        return None
+
+    plot_theme = resolve_bokeh_theme(theme)
     fig_kwargs = dict(
-        width=width,
-        height=height,
+        width=800 if large else 600,
+        height=500 if large else 400,
         sizing_mode='scale_width',
         toolbar_location='right' if large else None,
     )
@@ -602,39 +662,74 @@ def plot_rv_curve(datafile, *, theme=None, fit_id=None, large=False, category=No
         fig_kwargs['tools'] = 'pan, box_zoom, wheel_zoom, reset'
     fig = bpl.figure(**fig_kwargs)
 
-    if is_rv_curve_v2(data):
-        mtable = get_measurements_table(data)
-        if mtable is not None:
-            x = mtable['time']
-            y = mtable['rv']
-            err = mtable.get('err_formal')
-            fig.scatter(x, y, size=6, color='red', legend_label='Measurements')
-            if err is not None:
-                plot_errorbars(fig, x, y, err, color='red')
+    if mtable is not None:
+        n = len(mtable['rv'])
+        component = mtable.get('component')
+        component = np.ones(n, dtype=int) if component is None else component
+        flagged = mtable.get('flagged')
+        flagged = np.zeros(n, dtype=bool) if flagged is None else flagged
+        err = total_rv_error(mtable)
+        sb2 = bool(np.any(component == 2))
+        series = [
+            ((component != 2) & ~flagged, 'Primary' if sb2 else 'Measurements', RV_PRIMARY_POINTS, 1.0),
+            ((component == 2) & ~flagged, 'Secondary', RV_SECONDARY, 1.0),
+            # Flagged points are excluded from fits (ASTRA); shown hollow.
+            (flagged, 'Flagged', plot_theme.error_line, 0.0),
+        ]
+        for mask, label, color, fill_alpha in series:
+            if not mask.any():
+                continue
+            x = mtable['time'][mask]
+            y = mtable['rv'][mask]
+            e = err[mask] if err is not None else None
+            if folded:
+                # Two cycles, phase -1 to 1, like ASTRA's folded view.
+                phase = orbital_phase(x, orbit)
+                x = np.concatenate([phase - 1.0, phase])
+                y = np.concatenate([y, y])
+                e = np.concatenate([e, e]) if e is not None else None
+            fig.scatter(
+                x, y, size=6, color=color, fill_alpha=fill_alpha, legend_label=label,
+            )
+            if e is not None and np.any(e > 0):
+                plot_errorbars(fig, x, y, e, color=color, legend_label=label)
 
-        if fit_id:
-            fit_group = data.get('FITS', {}).get(fit_id, {})
-            model = fit_group.get('MODEL') if isinstance(fit_group, dict) else None
-            if isinstance(model, dict):
-                for i, (name, dataset) in enumerate(model.items()):
-                    if hasattr(dataset, 'dtype') and getattr(dataset.dtype, 'names', None):
-                        names = dataset.dtype.names
-                        xpar = 'time' if 'time' in names else names[0]
-                        ypar = 'rv' if 'rv' in names else names[1]
-                        fig.line(
-                            dataset[xpar], dataset[ypar],
-                            color=['blue', 'green', 'orange'][i % 3],
-                            legend_label=name,
-                        )
-    else:
-        return plot_generic_large(datafile, theme=theme, category=category) if large else plot_generic(datafile, theme=theme, category=category)
+    fit_group = data.get('FITS', {}).get(fit_id, {}) if fit_id else {}
+    stored_model = fit_group.get('MODEL') if isinstance(fit_group, dict) else None
+    if not folded and isinstance(stored_model, dict) and stored_model:
+        for i, (name, dataset) in enumerate(stored_model.items()):
+            if hasattr(dataset, 'dtype') and getattr(dataset.dtype, 'names', None):
+                names = dataset.dtype.names
+                xpar = 'time' if 'time' in names else names[0]
+                ypar = 'rv' if 'rv' in names else names[1]
+                fig.line(
+                    dataset[xpar], dataset[ypar],
+                    color=MODEL_COLORS[i % len(MODEL_COLORS)],
+                    legend_label=name,
+                )
+    elif orbit is not None:
+        if folded:
+            x = np.linspace(-1.0, 1.0, 801)
+            curves = [(rv_at_phase(x, orbit, c), c) for c in (1, 2)]
+        else:
+            x = model_time_grid(mtable['time'] if mtable is not None else np.array([]), orbit)
+            curves = [(rv_model(x, orbit, c), c) for c in (1, 2)]
+        for y, c in curves:
+            if c == 2 and orbit['k2'] is None:
+                continue
+            label = 'Model' if orbit['k2'] is None else f'Model {"primary" if c == 1 else "secondary"}'
+            fig.line(
+                x, y, line_width=2, legend_label=label,
+                color=RV_PRIMARY_MODEL if c == 1 else RV_SECONDARY,
+            )
 
     fits = list_rv_fits(data)
     if fit_id and fits:
         label = next((f['label'] for f in fits if f['id'] == fit_id), fit_id)
         fig.title.text = f'RV curve — {label}'
 
-    fig.xaxis.axis_label = 'Time'
+    _enable_legend_toggle(fig)
+    fig.xaxis.axis_label = 'Phase' if folded else 'Time (BJD)'
     fig.yaxis.axis_label = 'RV (km/s)'
     return _finish_figure(fig, theme)
 

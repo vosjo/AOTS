@@ -352,11 +352,11 @@ def reingest_best_fit_parameters(analysis: Analysis, *, history_user_id: int | N
         analysis.fit = bool(fit_id)
         if fit_id:
             count = process_analyses.create_parameters(analysis, data)
-    elif data.get('PARAMETERS'):
-        count = process_analyses.create_parameters(analysis, data)
-        analysis.fit = True
     else:
-        analysis.fit = False
+        # Single-fit files: a PARAMETERS group or an ISIS SED (results/…/CI),
+        # which get_parameters reads too; deleting without re-reading lost them.
+        count = process_analyses.create_parameters(analysis, data)
+        analysis.fit = count > 0
 
     if history_user_id:
         from django.contrib.auth import get_user_model

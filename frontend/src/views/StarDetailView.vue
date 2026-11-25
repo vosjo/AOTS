@@ -12,7 +12,7 @@ import {
   Trash2,
   XCircle,
 } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
@@ -323,6 +323,47 @@ const { data: photBandOptions } = useQuery({
 })
 
 const star = computed(() => detail.value?.star)
+
+// Overview layout (wide screens): the aliases/tags/notes strip moves under the
+// parameters when the left column (basic data + sky map at its minimum height)
+// is taller than them, so neither column leaves empty space. Natural heights
+// only: the sky map stretches, so its real height would feed back.
+const WIDE_LAYOUT = '(min-width: 1280px)'
+const SKY_MIN_HEIGHT = 176 // AladinMap `fill`: min-h-44
+const basicEl = ref<HTMLElement | null>(null)
+const skyEl = ref<HTMLElement | null>(null)
+const paramsEl = ref<HTMLElement | null>(null)
+const stripBeside = ref(false)
+
+function boxExtra(el: HTMLElement) {
+  const cs = getComputedStyle(el)
+  return ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth']
+    .reduce((sum, key) => sum + (parseFloat(cs[key as keyof CSSStyleDeclaration] as string) || 0), 0)
+}
+
+function updateOverviewLayout() {
+  const basic = basicEl.value
+  const params = paramsEl.value
+  if (!basic || !params || !window.matchMedia(WIDE_LAYOUT).matches) {
+    stripBeside.value = false
+    return
+  }
+  let left = basic.offsetHeight
+  if (skyEl.value) {
+    const gap = parseFloat(getComputedStyle(basic.parentElement as HTMLElement).rowGap) || 0
+    left += gap + SKY_MIN_HEIGHT + boxExtra(skyEl.value)
+  }
+  stripBeside.value = left > params.offsetHeight
+}
+
+let overviewObserver: ResizeObserver | null = null
+watch([basicEl, paramsEl], (elements) => {
+  overviewObserver?.disconnect()
+  overviewObserver = new ResizeObserver(updateOverviewLayout)
+  for (const el of elements) if (el) overviewObserver.observe(el)
+  updateOverviewLayout()
+})
+onUnmounted(() => overviewObserver?.disconnect())
 const counts = computed(() => detail.value?.observation_counts)
 
 const photometryCsv = computed(() => {
@@ -805,49 +846,76 @@ watch(editableParams, (data) => {
         <p v-if="astraExport.state.busy" class="text-sm text-aots-muted mt-1">{{ astraExport.state.status }}</p>
       </div>
 
-      <div class="grid gap-3 lg:grid-cols-2 xl:grid-cols-4">
-        <section class="aots-panel-compact">
-          <div class="flex justify-between items-center mb-2">
-            <h2 class="text-sm font-medium">Basic data</h2>
-            <AppButton
-              v-if="canEdit"
-              variant="icon"
-              title="Edit system"
-              @click="openBasicDataEdit"
-            >
-              <Pencil class="w-4 h-4" />
-            </AppButton>
-          </div>
-          <table class="aots-kv-table">
-            <tbody>
-              <tr><th>Name:</th><td>{{ star.name }}</td></tr>
-              <tr>
-                <th>Coordinates:</th>
-                <td>{{ detail.coordinates.ra_hms }} (h:m:s)</td>
-              </tr>
-              <tr>
-                <th></th>
-                <td>{{ detail.coordinates.dec_dms }} (°:′:″)</td>
-              </tr>
-              <tr>
-                <th></th>
-                <td>{{ detail.coordinates.ra_deg }} (°)</td>
-              </tr>
-              <tr>
-                <th></th>
-                <td>{{ detail.coordinates.dec_deg }} (°)</td>
-              </tr>
-              <tr><th>Classification:</th><td>{{ star.classification || '—' }}</td></tr>
-              <tr><th>Class. type:</th><td>{{ star.classification_type_display || '—' }}</td></tr>
-              <tr><th>Observing status:</th><td>{{ star.observing_status_display }}</td></tr>
-            </tbody>
-          </table>
-        </section>
+      <!-- Basic data + sky map left, parameters right; the aliases/tags/notes strip fills
+           the space under the parameters when they are shorter (see stripBeside). -->
+      <div
+        class="star-overview"
+        :class="{ 'star-overview--beside': stripBeside }"
+      >
+        <div class="star-overview__left flex flex-col gap-3">
+          <section
+            ref="basicEl"
+            class="aots-panel-compact"
+          >
+            <div class="flex justify-between items-center mb-2">
+              <h2 class="text-sm font-medium">
+                Basic data
+              </h2>
+              <AppButton
+                v-if="canEdit"
+                variant="icon"
+                title="Edit system"
+                @click="openBasicDataEdit"
+              >
+                <Pencil class="w-4 h-4" />
+              </AppButton>
+            </div>
+            <table class="aots-kv-table">
+              <tbody>
+                <tr><th>Name:</th><td>{{ star.name }}</td></tr>
+                <tr>
+                  <th>Coordinates:</th>
+                  <td>
+                    {{ detail.coordinates.ra_hms }} {{ detail.coordinates.dec_dms }}
+                    <span class="block text-aots-muted">
+                      {{ detail.coordinates.ra_deg }}° {{ detail.coordinates.dec_deg }}°
+                    </span>
+                  </td>
+                </tr>
+                <tr><th>Classification:</th><td>{{ star.classification || '—' }}</td></tr>
+                <tr><th>Class. type:</th><td>{{ star.classification_type_display || '—' }}</td></tr>
+                <tr><th>Observing status:</th><td>{{ star.observing_status_display }}</td></tr>
+              </tbody>
+            </table>
+          </section>
 
-        <section class="aots-panel-compact">
+          <section
+            v-if="star.ra != null && star.dec != null"
+            ref="skyEl"
+            class="aots-panel-compact flex flex-1 flex-col"
+          >
+            <AladinMap
+              compact
+              fill
+              vizier-catalog="I/345"
+              :ra="Number(star.ra)"
+              :dec="Number(star.dec)"
+            />
+          </section>
+        </div>
+
+        <section
+          ref="paramsEl"
+          class="star-overview__params aots-panel-compact self-start"
+        >
           <div class="flex justify-between items-center mb-2 gap-2">
-            <h2 class="text-sm font-medium">Parameters</h2>
-            <div v-if="canEdit" class="flex items-center gap-2">
+            <h2 class="text-sm font-medium">
+              Parameters
+            </h2>
+            <div
+              v-if="canEdit"
+              class="flex items-center gap-2"
+            >
               <AppButton
                 variant="secondary"
                 size="sm"
@@ -855,8 +923,14 @@ watch(editableParams, (data) => {
                 :disabled="paramGaiaLoading || paramDialog"
                 @click="fetchGaiaDr3"
               >
-                <Loader2 v-if="paramGaiaLoading" class="w-3.5 h-3.5 animate-spin" />
-                <Download v-else class="w-3.5 h-3.5" />
+                <Loader2
+                  v-if="paramGaiaLoading"
+                  class="w-3.5 h-3.5 animate-spin"
+                />
+                <Download
+                  v-else
+                  class="w-3.5 h-3.5"
+                />
                 {{ paramGaiaLoading ? 'Fetching…' : 'Fetch Gaia DR3' }}
               </AppButton>
               <AppButton
@@ -869,181 +943,260 @@ watch(editableParams, (data) => {
             </div>
           </div>
 
-          <AppAlert v-if="paramGaiaError" kind="error" class="mb-2 text-xs">
+          <AppAlert
+            v-if="paramGaiaError"
+            kind="error"
+            class="mb-2 text-xs"
+          >
             {{ paramGaiaError }}
           </AppAlert>
-          <AppAlert v-else-if="paramGaiaMessage" kind="info" class="mb-2 text-xs">
+          <AppAlert
+            v-else-if="paramGaiaMessage"
+            kind="info"
+            class="mb-2 text-xs"
+          >
             {{ paramGaiaMessage }}
           </AppAlert>
 
-          <p v-if="paramLoading" class="text-xs text-aots-muted">Loading…</p>
-          <div v-else-if="paramOverview && hasParamRows" class="max-h-32 overflow-auto">
-            <table class="aots-param-table">
+          <p
+            v-if="paramLoading"
+            class="text-xs text-aots-muted"
+          >
+            Loading…
+          </p>
+          <!-- One table per component (System, Primary, Secondary), side by side when wide. -->
+          <div
+            v-else-if="paramOverview && hasParamRows"
+            class="grid items-start gap-x-4 gap-y-3 lg:grid-cols-2 2xl:grid-cols-3"
+          >
+            <table
+              v-for="comp in paramOverview.components"
+              :key="comp.component"
+              class="aots-param-table"
+            >
               <thead>
                 <tr>
-                  <th>Parameter</th>
-                  <th>Value</th>
+                  <th colspan="2">
+                    {{ comp.component }}
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                <template v-for="comp in paramOverview.components" :key="comp.component">
-                  <tr>
-                    <th colspan="2" class="bg-aots-page/60">
-                      <b>{{ comp.component }}</b>
-                    </th>
-                  </tr>
-                  <tr v-for="row in comp.rows" :key="`${comp.component}-${row.name}`">
-                    <th>
-                      {{ row.display_label || row.name }}
-                      <span
-                        v-if="row.provenance"
-                        class="block text-xs font-normal text-aots-muted"
-                      >
-                        {{ row.provenance }}
-                      </span>
-                    </th>
-                    <td class="font-mono align-top">
-                      <div>{{ row.value }}</div>
-                      <details
-                        v-if="row.other_measurements?.length"
-                        class="aots-param-other-measurements mt-1 font-sans"
-                      >
-                        <summary class="cursor-pointer text-xs text-aots-link">
-                          Other measurements ({{ row.other_measurements.length }})
-                        </summary>
-                        <ul class="mt-1 space-y-1 border-l border-aots-border-subtle pl-2">
-                          <li
-                            v-for="other in row.other_measurements"
-                            :key="other.parameter_id"
-                            class="text-xs"
-                          >
-                            <span class="block text-aots-muted">{{ other.provenance }}</span>
-                            <span class="font-mono text-aots-text">{{ other.value }}</span>
-                          </li>
-                        </ul>
-                      </details>
-                    </td>
-                  </tr>
-                </template>
+                <tr
+                  v-for="row in comp.rows"
+                  :key="`${comp.component}-${row.name}`"
+                >
+                  <th>
+                    {{ row.display_label || row.name }}
+                    <span
+                      v-if="row.provenance"
+                      class="block text-xs font-normal text-aots-muted"
+                    >
+                      {{ row.provenance }}
+                    </span>
+                  </th>
+                  <td class="font-mono align-top whitespace-nowrap">
+                    <div>{{ row.value }}</div>
+                    <details
+                      v-if="row.other_measurements?.length"
+                      class="aots-param-other-measurements mt-1 font-sans whitespace-normal"
+                    >
+                      <summary class="cursor-pointer text-xs text-aots-link">
+                        Other measurements ({{ row.other_measurements.length }})
+                      </summary>
+                      <ul class="mt-1 space-y-1 border-l border-aots-border-subtle pl-2">
+                        <li
+                          v-for="other in row.other_measurements"
+                          :key="other.parameter_id"
+                          class="text-xs"
+                        >
+                          <span class="block text-aots-muted">{{ other.provenance }}</span>
+                          <span class="font-mono text-aots-text">{{ other.value }}</span>
+                        </li>
+                      </ul>
+                    </details>
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
-          <p v-else class="text-xs text-aots-muted">No parameters</p>
-        </section>
-
-        <section class="aots-panel-compact relative">
-          <h2 class="text-sm font-medium mb-1">Notes</h2>
-          <AppButton
-            v-if="canEdit"
-            variant="icon"
-            class="absolute top-2 right-2"
-            title="Edit note"
-            @click="noteEdit = !noteEdit"
+          <p
+            v-else
+            class="text-xs text-aots-muted"
           >
-            <Pencil class="w-4 h-4" />
-          </AppButton>
-          <p v-if="!noteEdit" class="text-xs text-aots-muted whitespace-pre-wrap pr-8">{{ star.note || '—' }}</p>
-          <div v-else class="space-y-2">
-            <textarea v-model="noteText" class="aots-field text-xs" rows="4" />
-            <AppButton variant="primary" size="sm" @click="saveNote">Save</AppButton>
-          </div>
+            No parameters
+          </p>
         </section>
 
-        <section v-if="star.ra != null && star.dec != null" class="aots-panel-compact">
-          <AladinMap
-            compact
-            vizier-catalog="I/345"
-            :ra="Number(star.ra)"
-            :dec="Number(star.dec)"
-          />
-        </section>
-      </div>
-
-      <div class="grid gap-3 md:grid-cols-2">
-        <section class="aots-panel-compact">
-          <div class="flex justify-between items-center mb-2 gap-2">
-            <h2 class="text-sm font-medium">Aliases</h2>
-            <div v-if="canEdit" class="flex items-center gap-2">
-              <AppButton
-                variant="secondary"
-                size="sm"
-                class="inline-flex items-center gap-1"
-                :disabled="simbadIdentifiersLoading"
-                title="Add alternative names from Simbad"
-                @click="fetchSimbadIdentifiers"
-              >
-                <Loader2 v-if="simbadIdentifiersLoading" class="w-3.5 h-3.5 animate-spin" />
-                <Download v-else class="w-3.5 h-3.5" />
-                {{ simbadIdentifiersLoading ? 'Fetching…' : 'Update from Simbad' }}
-              </AppButton>
-              <AppButton
-                variant="icon"
-                title="Add alias"
-                @click="identifierDialog = true"
-              >
-                <Plus class="w-4 h-4" />
-              </AppButton>
-            </div>
-          </div>
-          <AppAlert v-if="simbadIdentifiersError" kind="error" class="mb-2 text-xs">
-            {{ simbadIdentifiersError }}
-          </AppAlert>
-          <AppAlert v-else-if="simbadIdentifiersMessage" kind="info" class="mb-2 text-xs">
-            {{ simbadIdentifiersMessage }}
-          </AppAlert>
-          <div
-            v-if="detail.identifiers.length"
-            class="max-h-20 overflow-y-auto overflow-x-hidden pr-1"
-          >
-            <div class="flex flex-wrap gap-2 text-xs">
+        <!-- Aliases, tags and notes share one compact strip. -->
+        <section class="star-overview__strip aots-panel-compact grid content-start gap-x-6 gap-y-3 md:grid-cols-3">
+          <div class="min-w-0">
+            <div class="mb-1 flex items-center justify-between gap-2">
+              <h2 class="text-sm font-medium">
+                Aliases
+              </h2>
               <div
-                v-for="ident in detail.identifiers"
-                :key="ident.pk"
-                class="inline-flex items-center gap-1 rounded border border-aots px-2 py-1"
+                v-if="canEdit"
+                class="flex items-center gap-1"
               >
-                <a v-if="ident.href" :href="ident.href" target="_blank" rel="noopener">{{ ident.name }}</a>
-                <span v-else>{{ ident.name }}</span>
                 <AppButton
-                  v-if="canEdit"
-                  variant="icon-danger"
-                  @click="deleteIdentifier(ident.pk)"
+                  variant="icon"
+                  size="sm"
+                  class="!p-1"
+                  :disabled="simbadIdentifiersLoading"
+                  title="Update aliases from Simbad"
+                  @click="fetchSimbadIdentifiers"
                 >
-                  <Trash2 class="w-3 h-3" />
+                  <Loader2
+                    v-if="simbadIdentifiersLoading"
+                    class="w-3.5 h-3.5 animate-spin"
+                  />
+                  <Download
+                    v-else
+                    class="w-3.5 h-3.5"
+                  />
+                </AppButton>
+                <AppButton
+                  variant="icon"
+                  size="sm"
+                  class="!p-1"
+                  title="Add alias"
+                  @click="identifierDialog = true"
+                >
+                  <Plus class="w-3.5 h-3.5" />
                 </AppButton>
               </div>
             </div>
-          </div>
-          <p v-else class="text-xs text-aots-muted">None known.</p>
-        </section>
-
-        <section class="aots-panel-compact">
-          <div class="flex justify-between items-center mb-2">
-            <h2 class="text-sm font-medium">Tags</h2>
-            <AppButton
-              v-if="canEdit"
-              variant="icon"
-              title="Edit tags"
-              @click="openTags"
+            <AppAlert
+              v-if="simbadIdentifiersError"
+              kind="error"
+              class="mb-1 text-xs"
             >
-              <Pencil class="w-4 h-4" />
-            </AppButton>
+              {{ simbadIdentifiersError }}
+            </AppAlert>
+            <AppAlert
+              v-else-if="simbadIdentifiersMessage"
+              kind="info"
+              class="mb-1 text-xs"
+            >
+              {{ simbadIdentifiersMessage }}
+            </AppAlert>
+            <div
+              v-if="detail.identifiers.length"
+              class="max-h-14 overflow-y-auto overflow-x-hidden pr-1"
+            >
+              <div class="flex flex-wrap gap-1 text-xs">
+                <span
+                  v-for="ident in detail.identifiers"
+                  :key="ident.pk"
+                  class="inline-flex items-center gap-0.5 rounded border border-aots px-1.5 py-0.5"
+                >
+                  <a
+                    v-if="ident.href"
+                    :href="ident.href"
+                    target="_blank"
+                    rel="noopener"
+                  >{{ ident.name }}</a>
+                  <span v-else>{{ ident.name }}</span>
+                  <AppButton
+                    v-if="canEdit"
+                    variant="icon-danger"
+                    class="!p-0.5"
+                    title="Remove alias"
+                    @click="deleteIdentifier(ident.pk)"
+                  >
+                    <Trash2 class="w-3 h-3" />
+                  </AppButton>
+                </span>
+              </div>
+            </div>
+            <p
+              v-else
+              class="text-xs text-aots-muted"
+            >
+              None known.
+            </p>
           </div>
-          <div
-            v-if="star.tags.length"
-            class="max-h-20 overflow-y-auto overflow-x-hidden pr-1"
-          >
-            <div class="flex flex-wrap gap-1.5">
-              <span
-                v-for="t in star.tags"
-                :key="t.pk"
-                class="text-xs px-2 py-0.5 rounded border"
-                :style="{ borderColor: t.color }"
+
+          <div class="min-w-0">
+            <div class="mb-1 flex items-center justify-between gap-2">
+              <h2 class="text-sm font-medium">
+                Tags
+              </h2>
+              <AppButton
+                v-if="canEdit"
+                variant="icon"
+                size="sm"
+                class="!p-1"
+                title="Edit tags"
+                @click="openTags"
               >
-                {{ t.name }}
-              </span>
+                <Pencil class="w-3.5 h-3.5" />
+              </AppButton>
+            </div>
+            <div
+              v-if="star.tags.length"
+              class="max-h-14 overflow-y-auto overflow-x-hidden pr-1"
+            >
+              <div class="flex flex-wrap gap-1">
+                <span
+                  v-for="t in star.tags"
+                  :key="t.pk"
+                  class="text-xs px-1.5 py-0.5 rounded border"
+                  :style="{ borderColor: t.color }"
+                >
+                  {{ t.name }}
+                </span>
+              </div>
+            </div>
+            <p
+              v-else
+              class="text-xs text-aots-muted"
+            >
+              No tags
+            </p>
+          </div>
+
+          <div class="min-w-0">
+            <div class="mb-1 flex items-center justify-between gap-2">
+              <h2 class="text-sm font-medium">
+                Notes
+              </h2>
+              <AppButton
+                v-if="canEdit"
+                variant="icon"
+                size="sm"
+                class="!p-1"
+                title="Edit note"
+                @click="noteEdit = !noteEdit"
+              >
+                <Pencil class="w-3.5 h-3.5" />
+              </AppButton>
+            </div>
+            <p
+              v-if="!noteEdit"
+              class="max-h-14 overflow-y-auto text-xs text-aots-muted whitespace-pre-wrap"
+            >
+              {{ star.note || '—' }}
+            </p>
+            <div
+              v-else
+              class="space-y-2"
+            >
+              <textarea
+                v-model="noteText"
+                class="aots-field text-xs"
+                rows="4"
+              />
+              <AppButton
+                variant="primary"
+                size="sm"
+                @click="saveNote"
+              >
+                Save
+              </AppButton>
             </div>
           </div>
-          <p v-else class="text-xs text-aots-muted">No tags</p>
         </section>
       </div>
 
@@ -1596,3 +1749,41 @@ watch(editableParams, (data) => {
     </dialog>
   </div>
 </template>
+
+<style scoped>
+.star-overview {
+  display: grid;
+  gap: 0.75rem;
+}
+
+/* Wide screens: basic data + sky map left, parameters right. The sky map
+   fills the left column, so it grows with long parameter lists. */
+@media (min-width: 1280px) {
+  .star-overview {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    grid-template-areas:
+      'left params'
+      'strip strip';
+  }
+
+  /* Parameters shorter than the left column: the strip fills the rest beside it. */
+  .star-overview--beside {
+    grid-template-areas:
+      'left params'
+      'left strip';
+    grid-template-rows: auto 1fr;
+  }
+
+  .star-overview__left {
+    grid-area: left;
+  }
+
+  .star-overview__params {
+    grid-area: params;
+  }
+
+  .star-overview__strip {
+    grid-area: strip;
+  }
+}
+</style>

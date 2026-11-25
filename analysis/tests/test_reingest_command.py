@@ -47,3 +47,28 @@ class ReingestCommandTests(TestCase):
         self.assertTrue(Parameter.objects.filter(analysis=self.broken, name='p').exists())
         k1 = Parameter.objects.get(analysis=self.good, name='k', component=1)
         self.assertEqual((k1.error_l, k1.error_u), (4.0, 3.0))
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp(prefix='aots-test-media-'))
+class ReingestSedTests(TestCase):
+    def test_isis_sed_parameters_survive_reingest(self):
+        from interop.tests.test_sed_export import _write_synthetic_sed_hdf5
+
+        project = Project.objects.create(name='SED reingest', description='')
+        star = Star.objects.create(project=project, name='HD 12345', ra=120.5, dec=-15.25)
+        fd, path = tempfile.mkstemp(suffix='.h5')
+        os.close(fd)
+        self.addCleanup(os.unlink, path)
+        _write_synthetic_sed_hdf5(path)
+        analysis = Analysis.objects.create(
+            project=project, star=star, name='SED', category=AnalysisCategory.SED_FIT,
+        )
+        with open(path, 'rb') as fh:
+            analysis.datafile.save('sed.h5', SimpleUploadedFile('sed.h5', fh.read()), save=True)
+
+        call_command('reingest_multi_fit_parameters', stdout=io.StringIO())
+
+        names = set(Parameter.objects.filter(analysis=analysis).values_list('cname', flat=True))
+        self.assertTrue({'ebv', 'teff_1', 'logg_1', 'rad_1', 'L_1'} <= names, names)
+        rad = Parameter.objects.get(analysis=analysis, name='rad', component=1)
+        self.assertAlmostEqual(rad.error_l, 0.3)

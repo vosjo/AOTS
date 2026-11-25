@@ -259,7 +259,7 @@ def get_parameters_special_sedfit(data):
             results[base + '2'] = t2
 
     results = {}
-    for p, unit in [('ebv', 'mag')]:
+    for p, unit in [('ebv', 'mag'), ('d', 'pc')]:
         t = _ci_tuple(p, unit)
         if t is not None:
             results[p] = t
@@ -271,6 +271,10 @@ def get_parameters_special_sedfit(data):
         ('vmicro', 'km/s'),
         ('vrot', 'km/s'),
         ('dilution', ''),
+        # Stellar mass, radius and luminosity in solar units (ISIS SED CI).
+        ('m', 'solMass'),
+        ('rad', 'solRad'),
+        ('L', 'solLum'),
     ]:
         _add_component_pair(p, unit)
 

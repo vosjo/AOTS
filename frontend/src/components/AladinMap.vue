@@ -8,9 +8,11 @@ const props = withDefaults(
     dec: number
     fov?: number
     compact?: boolean
+    /** Fill the parent's height (at least the compact height); Aladin follows resizes. */
+    fill?: boolean
     vizierCatalog?: string
   }>(),
-  { compact: false, fov: undefined, vizierCatalog: undefined },
+  { compact: false, fill: false, fov: undefined, vizierCatalog: undefined },
 )
 
 const el = ref<HTMLElement | null>(null)
@@ -64,12 +66,12 @@ onUnmounted(() => {
 <template>
   <div
     class="aladin-map"
-    :class="{ 'aladin-map--compact': compact }"
+    :class="{ 'aladin-map--compact': compact, 'flex h-full flex-col': fill }"
   >
     <div
       ref="el"
       class="aladin-map__viewport w-full rounded-lg border border-aots overflow-hidden relative"
-      :class="compact ? 'h-44' : 'h-80'"
+      :class="fill ? 'min-h-44 flex-1' : compact ? 'h-44' : 'h-80'"
     />
     <AppAlert
       v-if="error"

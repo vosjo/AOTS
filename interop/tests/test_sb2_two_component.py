@@ -231,3 +231,57 @@ class Sb2PackageRoundtripTests(TestCase):
             )
         fit_ids = {f['id'] for f in list_fits(container.get_data(), category='rv_curve')}
         self.assertEqual(fit_ids, {'first', 'second'})
+
+
+class SummaryParameterTests(TestCase):
+    def test_summary_values_with_errors_replace_previous_import(self):
+        from analysis.models import Parameter
+
+        project = Project.objects.create(name='Summary', description='')
+        astra_star = {
+            'id': 'sum', 'alias': 'Sum Star', 'ra': 1.0, 'dec': 2.0, 'spectra': [],
+            'teff': 10000.0, 'e_teff': 20.0,
+            'sedMass1': 13.0, 'sedEMass1': 138.5, 'sedEMass1Up': 267.0, 'sedEMass1Down': 10.0,
+        }
+        raw = write_astra_package([astra_star], blob_pool=BlobPool())
+        import_astra_package(project, raw)
+        import_astra_package(project, raw)
+
+        star = Star.objects.get(project=project, name='Sum Star')
+        imported = Parameter.objects.filter(star=star, parameter_source__name='ASTRA import')
+        mass = imported.get(name='m', component=1)
+        self.assertEqual((mass.error_l, mass.error_u, mass.unit), (10.0, 267.0, 'solMass'))
+        self.assertEqual(imported.get(name='teff', component=1).error_u, 20.0)
+
+
+class InclinationDerivedTests(TestCase):
+    def test_inclination_and_mass_enable_true_masses(self):
+        from analysis.models import DerivedParameter
+
+        project = Project.objects.create(name='Inclination', description='')
+        rv = {
+            'points': SB2_RV['points'],
+            'fits': [{
+                'id': 'sb2', 'isBestFit': True, 'K': 45.0, 'KErr': 1.0, 'K2': 60.0, 'K2Err': 2.0,
+                'gamma': 5.0, 'period': 5.0, 'periodErr': 0.01, 'phi': 0.1, 'ecc': 0.1, 'eccErr': 0.02,
+            }],
+        }
+        star = {
+            'id': 'incl', 'alias': 'Incl Star', 'ra': 15.0, 'dec': -10.0, 'rv': rv,
+            'sedMass1': 1.2, 'sedEMass1': 0.2, 'sedEMass1Up': 0.4, 'sedEMass1Down': 0.1,
+            'photIncl': 60.0, 'photEIncl': 2.0,
+        }
+        import_astra_package(project, write_astra_package([star], blob_pool=BlobPool()))
+
+        derived = {
+            (d.name, d.component): d
+            for d in DerivedParameter.objects.filter(star__name='Incl Star', average=True)
+        }
+        for key in (('q', 0), ('msini', 1), ('msini', 2), ('mmin', 2), ('mcomp', 2),
+                    ('mdyn', 1), ('mdyn', 2), ('a', 0)):
+            self.assertIn(key, derived)
+        sin3 = np.sin(np.radians(60.0)) ** 3
+        self.assertAlmostEqual(derived[('mdyn', 1)].value, derived[('msini', 1)].value / sin3, places=6)
+        # The skewed SED mass error makes the companion mass error asymmetric.
+        mmin = derived[('mmin', 2)]
+        self.assertGreater(mmin.error_u, 1.2 * mmin.error_l)

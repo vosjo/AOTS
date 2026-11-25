@@ -13,7 +13,7 @@ from analysis.categories import (
     resolve_category,
     valid_category_codes,
 )
-from analysis.models import Analysis
+from analysis.models import Analysis, DerivedParameter
 from stars.models import Star
 from stars.services import star_io
 
@@ -117,6 +117,9 @@ def ingest_analysis_file(analysis_id, category_override=None, history_user_id=No
         message += f", created new System {star}"
 
     try:
+        # Derived parameters may already appear while parameters are saved
+        # (parameter_io.create_missing_derived), so count them over the whole step.
+        derived_before = DerivedParameter.objects.filter(star=analfile.star).count()
         npars = process_analyses.create_parameters(analfile, data)
         from analysis.services.fit_permissions import category_supports_multi_fit
         from analysis.services.fit_sync import sync_fits_from_hdf5
@@ -140,7 +143,8 @@ def ingest_analysis_file(analysis_id, category_override=None, history_user_id=No
             message += f', ({npars} parameters)'
 
         if npars > 0 and category_derived_parameters(analfile.category).strip():
-            nderived = process_analyses.create_derived_parameters(analfile)
+            process_analyses.create_derived_parameters(analfile)
+            nderived = DerivedParameter.objects.filter(star=analfile.star).count() - derived_before
             if nderived:
                 message += f', ({nderived} derived parameters)'
     except Exception:

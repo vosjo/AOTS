@@ -33,7 +33,10 @@ def _atlas_star(bp: BlobPool) -> dict:
                     'filters': FILTERS,
                 },
             },
-            'lcFits': {'ATLAS': [{'id': 'lc-fit-c', 'filter': 'c', 'isBestFit': True, 'period': 1.5}]},
+            'lcFits': {'ATLAS': [{
+                'id': 'lc-fit-c', 'filter': 'c', 'isBestFit': True, 'period': 1.5,
+                'incl': 75.0, 'inclErr': 2.0, 'inclErrUp': 1.0, 'inclErrDown': 3.0, 'q': None,
+            }]},
         },
     }
 
@@ -73,3 +76,18 @@ class LightcurveFilterTests(TestCase):
         self.assertEqual(by_filter['H'], [1.0])
 
         self.assertEqual(photometry['lcFits']['ATLAS'][0]['filter'], 'c')
+
+    def test_lc_fit_inclination_is_ingested_and_exported(self):
+        from analysis.models import Parameter
+
+        fit = Analysis.objects.get(star=self.star, category=AnalysisCategory.LIGHTCURVE_FIT)
+        incl = Parameter.objects.get(analysis=fit, name='incl')
+        self.assertEqual((incl.value, incl.error_l, incl.error_u, incl.unit), (75.0, 3.0, 1.0, 'deg'))
+
+        exported = read_astra_package(export_astra_package(self.project, [self.star.pk]))
+        lc_fit = exported.stars[0]['photometry']['lcFits']['ATLAS'][0]
+        self.assertEqual(lc_fit['id'], 'lc-fit-c')
+        self.assertEqual(lc_fit['incl'], 75.0)
+        self.assertEqual((lc_fit['inclErrUp'], lc_fit['inclErrDown']), (1.0, 3.0))
+        # ASTRA's null q was not stored as 0, so nothing comes back for it.
+        self.assertNotIn('q', lc_fit)

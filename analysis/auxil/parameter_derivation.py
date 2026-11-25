@@ -57,43 +57,79 @@ def calculate(dpar, *args, **kwargs):
 
 # }
 
-# { Decorator functions
 
-def averageParameter(func):
-    def func_wrapper(*args, **kwargs):
+# { Error propagation
 
-        new_args = []
-        for arg in args:
-            if hasattr(arg, 'value') and hasattr(arg, 'error'):
-                new_args.append(np.random.normal(arg.value, arg.error, 512))
-            elif isinstance(arg, tuple) and len(arg) == 2:
-                new_args.append(np.random.normal(arg[0], arg[1], 512))
-            else:
-                new_args.append(arg)
-        new_args = tuple(new_args)
+# Samples per propagation; the fixed seed keeps values stable when a derived
+# parameter is recalculated without its inputs changing.
+N_SAMPLES = 4000
+_SEED = 20261125
+# 1-sigma percentiles of a normal distribution.
+_PERCENTILES = (15.865525, 84.134475)
 
-        value = func(*new_args, **kwargs)
 
-        if hasattr(value, '__iter__') and len(value) > 1:
-            return np.average(value), np.std(value)
-        else:
-            return value, 0.0
+def _split_normal(param, n, rng):
+    """Samples below the value spread with error_l, above with error_u."""
+    z = rng.standard_normal(n)
+    return param.value + np.where(z < 0, z * (param.error_l or 0), z * (param.error_u or 0))
 
-    return func_wrapper
+
+def propagate(func, inputs, *, positive=(), unit_interval=(), angles=()):
+    """
+    Value and asymmetric errors of ``func(**inputs)`` for Parameter inputs.
+
+    The value is ``func`` at the inputs' values. Each input is sampled from a
+    split normal (its own lower and upper error); the errors are the distances
+    from the value to the 16th/84th percentiles of the results. Samples outside
+    the physical domain are dropped: ``positive`` inputs must be > 0,
+    ``unit_interval`` ones in [0, 1) (eccentricity), ``angles`` in (0, 180) deg.
+
+    Returns (value, error_l, error_u).
+    """
+    with np.errstate(invalid='ignore', divide='ignore'):
+        value = float(func(**{name: p.value for name, p in inputs.items()}))
+    if not np.isfinite(value):
+        raise ValueError('derived value is not finite for these inputs')
+    rng = np.random.default_rng(_SEED)
+    samples = {name: _split_normal(p, N_SAMPLES, rng) for name, p in inputs.items()}
+    ok = np.ones(N_SAMPLES, dtype=bool)
+    for name in positive:
+        ok &= samples[name] > 0
+    for name in unit_interval:
+        ok &= (samples[name] >= 0) & (samples[name] < 1)
+    for name in angles:
+        ok &= (samples[name] > 0) & (samples[name] < 180)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        results = np.asarray(func(**{name: s[ok] for name, s in samples.items()}), dtype=float)
+    results = results[np.isfinite(results)]
+    if results.size < 2:
+        return value, 0.0, 0.0
+    low, high = np.percentile(results, _PERCENTILES)
+    return value, max(value - low, 0.0), max(high - value, 0.0)
+
+
+def _store(dpar, result, unit=''):
+    dpar.value, dpar.error_l, dpar.error_u = result
+    dpar.unit = unit
 
 
 # }
 
+# Physical constants for the orbit formulas (K in km/s, P in days).
+MASS_FUNCTION_CONST = 1.0361e-7     # Msol
+SEMI_AXIS_CONST = 1.9758e-2         # Rsol
+
+
+def _sin_i(incl):
+    return np.sin(np.radians(incl))
+
+
 # MASS RATIO
 # ===================================================
 
-@averageParameter
 def q(k1, k2):
-    """
-    Calculate the mass ratio
-    """
-    k1, k2 = np.abs(k1), np.abs(k2)
-    return k1 / k2
+    """Mass ratio q = M2/M1 = K1/K2."""
+    return np.abs(k1) / np.abs(k2)
 
 
 def parameters_for_q(dpar, **kwargs):
@@ -104,32 +140,20 @@ def parameters_for_q(dpar, **kwargs):
 
 
 def calculate_q(dpar, *args, **kwargs):
-    """
-    Mass ratio is just K2 / K1
-    """
-
     k1 = _linked_source(dpar, 'k', 1)
     k2 = _linked_source(dpar, 'k', 2)
-
-    q_, eq_ = q(k1, k2)
-
-    dpar.value = q_
-    dpar.error = eq_
+    _store(dpar, propagate(q, {'k1': k1, 'k2': k2}))
 
 
 # REDUCED MASS
 # ===================================================
 
-@averageParameter
 def msini(p, e, k1, k2):
     """
-    Calculate reduced mass for the component belonging to k1,
-    to calculate for the other component, reverce k1 and k2.
+    M sin^3 i of the component belonging to k1 (swap k1 and k2 for the other).
     """
     k1, k2 = np.abs(k1), np.abs(k2)
-    msini = (1.0361e-7) * (1 - e ** 2) ** (3 / 2) * (k1 + k2) ** 2 * p * k1
-
-    return msini
+    return MASS_FUNCTION_CONST * (1 - e ** 2) ** 1.5 * (k1 + k2) ** 2 * p * k2
 
 
 def parameters_for_msini(dpar, **kwargs):
@@ -139,35 +163,30 @@ def parameters_for_msini(dpar, **kwargs):
     return ['k', 'k', 'p', 'e'], [1, 2, 0, 0]
 
 
-def calculate_msini(dpar, *args, **kwargs):
-    """
-    Msini = (1.0361e-7) * (1-e**2)**(3/2) * (k1+k2)**2 * k2 * P
-    """
-
+def _component_amplitudes(dpar):
+    """(own K, other K) for the derived parameter's component."""
     k1 = _linked_source(dpar, 'k', 1)
     k2 = _linked_source(dpar, 'k', 2)
-    p = _linked_source(dpar, 'p', 0)
-    e = _linked_source(dpar, 'e', 0)
+    return (k1, k2) if dpar.component == 1 else (k2, k1)
 
-    val, err = msini(p, e, k1, k2) if dpar.component == 1 else msini(p, e, k2, k1)
 
-    dpar.value = val
-    dpar.error = err
-    dpar.unit = 'Msol'
+def calculate_msini(dpar, *args, **kwargs):
+    own, other = _component_amplitudes(dpar)
+    inputs = {
+        'p': _linked_source(dpar, 'p', 0),
+        'e': _linked_source(dpar, 'e', 0),
+        'k1': own,
+        'k2': other,
+    }
+    _store(dpar, propagate(msini, inputs, positive=('p',), unit_interval=('e',)), 'Msol')
 
 
 # REDUCED separation
 # ===================================================
 
-@averageParameter
 def asini(p, e, k):
-    """
-    Calculate the reduced semi major axis for the component belonging to k
-    """
-    k = np.abs(k)
-    asini = (1.9758e-2) * np.sqrt(1 - e ** 2) * k * p
-
-    return asini
+    """a sin i of the component belonging to k."""
+    return SEMI_AXIS_CONST * np.sqrt(1 - e ** 2) * np.abs(k) * p
 
 
 def parameters_for_asini(dpar, **kwargs):
@@ -179,28 +198,21 @@ def parameters_for_asini(dpar, **kwargs):
 
 
 def calculate_asini(dpar, *args, **kwargs):
-    """
-    asini = (1.9758e-2) * np.sqrt(1-e**2) * K * P
-    """
     c = dpar.component
-
-    k = _linked_source(dpar, 'k', c)
-    p = _linked_source(dpar, 'p', 0)
-    e = _linked_source(dpar, 'e', 0)
-
-    val, err = asini(p, e, k)
-
-    dpar.value = val
-    dpar.error = err
-    dpar.unit = 'Rsol'
+    inputs = {
+        'p': _linked_source(dpar, 'p', 0),
+        'e': _linked_source(dpar, 'e', 0),
+        'k': _linked_source(dpar, 'k', c),
+    }
+    _store(dpar, propagate(asini, inputs, positive=('p',), unit_interval=('e',)), 'Rsol')
 
 
-# MINIMUM COMPANION MASS
+# MINIMUM AND TRUE COMPANION MASS
 # ===================================================
 
 def mass_function(p, e, k1):
     """Mass function f(M) in Msol from K1 (km/s), P (d) and e."""
-    return 1.0361e-7 * (1 - e ** 2) ** 1.5 * np.abs(k1) ** 3 * p
+    return MASS_FUNCTION_CONST * (1 - e ** 2) ** 1.5 * np.abs(k1) ** 3 * p
 
 
 def companion_mass(f, m1, sini=1.0):
@@ -211,7 +223,7 @@ def companion_mass(f, m1, sini=1.0):
     root, Newton then polishes; Newton alone overshoots for massive companions
     (same scheme as ASTRA's SummaryPanel::solveCompanionMass).
     """
-    fp = np.asarray(f, dtype=float) / sini ** 3
+    fp = np.asarray(f, dtype=float) / np.asarray(sini, dtype=float) ** 3
     m1 = np.asarray(m1, dtype=float)
     m2 = np.cbrt(fp * m1 ** 2)
     for _ in range(200):
@@ -222,6 +234,15 @@ def companion_mass(f, m1, sini=1.0):
     return m2
 
 
+def _companion_inputs(dpar):
+    return {
+        'p': _linked_source(dpar, 'p', 0),
+        'e': _linked_source(dpar, 'e', 0),
+        'k1': _linked_source(dpar, 'k', 1),
+        'm1': _linked_source(dpar, 'm', 1),
+    }
+
+
 def parameters_for_mmin(dpar, **kwargs):
     """
     The minimum companion mass needs the primary's orbit (K1, P, e) and its mass.
@@ -230,27 +251,77 @@ def parameters_for_mmin(dpar, **kwargs):
 
 
 def calculate_mmin(dpar, *args, **kwargs):
-    """
-    M2,min from the mass function with sin i = 1 (SB1 view; SB2 also gives msini).
+    """M2,min from the mass function with sin i = 1 (SB1 view; SB2 also gives msini)."""
+    def mmin(p, e, k1, m1):
+        return companion_mass(mass_function(p, e, k1), m1)
 
-    The value uses the central inputs; the error is the spread of Monte-Carlo
-    samples with positive masses, so a broad M1 does not bias the value.
-    """
-    k1 = _linked_source(dpar, 'k', 1)
-    p = _linked_source(dpar, 'p', 0)
-    e = _linked_source(dpar, 'e', 0)
-    m1 = _linked_source(dpar, 'm', 1)
+    _store(dpar, propagate(
+        mmin, _companion_inputs(dpar), positive=('p', 'm1'), unit_interval=('e',),
+    ), 'Msol')
 
-    value = companion_mass(mass_function(p.value, e.value, k1.value), m1.value)
-    samples = [np.random.normal(x.value, x.error, 512) for x in (k1, p, e, m1)]
-    ok = (samples[1] > 0) & (samples[2] >= 0) & (samples[2] < 1) & (samples[3] > 0)
-    spread = companion_mass(
-        mass_function(samples[1][ok], samples[2][ok], samples[0][ok]), samples[3][ok],
-    )
 
-    dpar.value = float(value)
-    dpar.error = float(np.std(spread)) if spread.size > 1 else 0.0
-    dpar.unit = 'Msol'
+def parameters_for_mcomp(dpar, **kwargs):
+    """The true companion mass adds the orbital inclination to mmin's inputs."""
+    return ['k', 'p', 'e', 'm', 'incl'], [1, 0, 0, 1, 0]
+
+
+def calculate_mcomp(dpar, *args, **kwargs):
+    """True companion mass M2 from the mass function, M1 and the inclination."""
+    def mcomp(p, e, k1, m1, incl):
+        return companion_mass(mass_function(p, e, k1), m1, _sin_i(incl))
+
+    inputs = dict(_companion_inputs(dpar), incl=_linked_source(dpar, 'incl', 0))
+    _store(dpar, propagate(
+        mcomp, inputs, positive=('p', 'm1'), unit_interval=('e',), angles=('incl',),
+    ), 'Msol')
+
+
+# DYNAMICAL MASSES AND SEPARATION (SB2 + INCLINATION)
+# ===================================================
+
+def parameters_for_mdyn(dpar, **kwargs):
+    """Dynamical mass: M sin^3 i inputs plus the orbital inclination."""
+    return ['k', 'k', 'p', 'e', 'incl'], [1, 2, 0, 0, 0]
+
+
+def calculate_mdyn(dpar, *args, **kwargs):
+    """M = M sin^3 i / sin^3 i for the derived parameter's component."""
+    def mdyn(p, e, k1, k2, incl):
+        return msini(p, e, k1, k2) / _sin_i(incl) ** 3
+
+    own, other = _component_amplitudes(dpar)
+    inputs = {
+        'p': _linked_source(dpar, 'p', 0),
+        'e': _linked_source(dpar, 'e', 0),
+        'k1': own,
+        'k2': other,
+        'incl': _linked_source(dpar, 'incl', 0),
+    }
+    _store(dpar, propagate(
+        mdyn, inputs, positive=('p',), unit_interval=('e',), angles=('incl',),
+    ), 'Msol')
+
+
+def parameters_for_a(dpar, **kwargs):
+    """The relative orbit needs both amplitudes and the inclination."""
+    return ['k', 'k', 'p', 'e', 'incl'], [1, 2, 0, 0, 0]
+
+
+def calculate_a(dpar, *args, **kwargs):
+    """Semi-major axis of the relative orbit, a = (a1 sin i + a2 sin i) / sin i."""
+    def a(p, e, k1, k2, incl):
+        return (asini(p, e, k1) + asini(p, e, k2)) / _sin_i(incl)
+
+    inputs = {
+        'p': _linked_source(dpar, 'p', 0),
+        'e': _linked_source(dpar, 'e', 0),
+        'k1': _linked_source(dpar, 'k', 1),
+        'k2': _linked_source(dpar, 'k', 2),
+        'incl': _linked_source(dpar, 'incl', 0),
+    }
+    _store(dpar, propagate(
+        a, inputs, positive=('p',), unit_interval=('e',), angles=('incl',),
+    ), 'Rsol')
 
 
 # RADIUS
@@ -269,15 +340,12 @@ def calculate_r(dpar, *args, **kwargs):
     """
     radius is calculate as sqrt(G M / g)
     """
+    def r(m, logg):
+        G = 6.673839999999998e-05
+        return np.sqrt(G * m * 1.988547e+30 / 10 ** logg) / 69550800000.0
 
-    M = _linked_source(dpar, 'm', dpar.component)
-    g = _linked_source(dpar, 'logg', dpar.component)
-
-    G = 6.673839999999998e-05
-    M = np.random.normal(M.value, M.error, 512)
-    g = np.random.normal(g.value, g.error, 512)
-    r = np.sqrt(G * M * 1.988547e+30 / 10 ** g) / 69550800000.0
-
-    dpar.value = np.average(r)
-    dpar.error = np.std(r)
-    dpar.unit = 'Rsol'
+    inputs = {
+        'm': _linked_source(dpar, 'm', dpar.component),
+        'logg': _linked_source(dpar, 'logg', dpar.component),
+    }
+    _store(dpar, propagate(r, inputs, positive=('m',)), 'Rsol')

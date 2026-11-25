@@ -46,6 +46,47 @@ def after_star_parameters_batch(star) -> None:
     for param in consensus_queryset(star=star):
         if param.derived_parameters.exists():
             refresh_derived_for(param)
+    create_missing_derived(star)
+
+
+def create_missing_derived(star) -> int:
+    """
+    Create category-derived parameters whose inputs became available later.
+
+    E.g. an inclination from a light-curve fit or a mass from an SED fit
+    enables companion and dynamical masses of an RV curve that was ingested
+    before. Only specs with all source parameters present are attempted.
+    """
+    from types import SimpleNamespace
+
+    from analysis.auxil import parameter_derivation as derivation_auxil
+    from analysis.categories import category_derived_parameter_specs
+    from analysis.services.parameter_consensus import get_consensus_parameter
+    from analysis.services.parameter_derivation import analysis_supports_derived_parameters
+
+    created = 0
+    for analysis in star.analysis_set.all():
+        if not analysis_supports_derived_parameters(analysis):
+            continue
+        for name, component in category_derived_parameter_specs(analysis.category):
+            if DerivedParameter.objects.filter(
+                star=star, name=name, component=component, average=True,
+            ).exists():
+                continue
+            sources = getattr(derivation_auxil, f'parameters_for_{name}', None)
+            if sources is None:
+                continue
+            names, components = sources(SimpleNamespace(name=name, component=component))
+            if any(
+                get_consensus_parameter(star, n, c) is None
+                for n, c in zip(names, components, strict=True)
+            ):
+                continue
+            if create_derived_record(
+                star=star, project=analysis.project, name=name, component=component,
+            ):
+                created += 1
+    return created
 
 
 def create_measurement(

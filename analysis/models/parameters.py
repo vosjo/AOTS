@@ -8,8 +8,10 @@ from .analysis_model import Analysis
 from .default_values import (
     COMPONENT_CHOICES,
     SYSTEM,
+    format_value_with_errors,
     parameter_order,
     round_value,
+    rounding_error,
 )
 from .parameter_source import ParameterSource
 
@@ -111,17 +113,21 @@ class Parameter(models.Model):
         self.cname = combine_parameter_name(self.name, self.component)
         super().save(*args, **kwargs)
 
+    # Rounded to the smaller error, so asymmetric errors keep the value's precision.
     def rvalue(self):
-        return round_value(self.value, self.name, self.error)
+        return round_value(self.value, self.name, rounding_error(self.error_l, self.error_u))
 
     def rerror(self):
-        return round_value(self.error, self.name, self.error)
+        return round_value(self.error, self.name, rounding_error(self.error_l, self.error_u))
 
     def rerror_l(self):
-        return round_value(self.error_l, self.name, self.error_l)
+        return round_value(self.error_l, self.name, rounding_error(self.error_l, self.error_u))
 
     def rerror_u(self):
-        return round_value(self.error_u, self.name, self.error_u)
+        return round_value(self.error_u, self.name, rounding_error(self.error_l, self.error_u))
+
+    def display_value(self):
+        return format_value_with_errors(self.value, self.error_l, self.error_u, self.name)
 
     def __str__(self):
         if self.analysis_id:

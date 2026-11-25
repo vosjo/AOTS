@@ -370,6 +370,7 @@ def reingest_best_fit_parameters(analysis: Analysis, *, history_user_id: int | N
 
 def fit_parameters_for_api(analysis: Analysis, fit_id: str | None = None) -> list[dict]:
     """Serialize HDF5 fit parameters for GET fit-parameters."""
+    from analysis.models.default_values import format_errors, round_value, rounding_error
     from analysis.parameter_labels import (
         effective_parameter_unit,
         parameter_label_with_unit,
@@ -407,6 +408,8 @@ def fit_parameters_for_api(analysis: Analysis, fit_id: str | None = None) -> lis
             'value': value,
             'error_l': err_l,
             'error_u': err_u,
+            'rvalue': float(round_value(value, cname, rounding_error(err_l, err_u))),
+            'error_display': format_errors(err_l, err_u, cname),
             'unit': unit_eff,
             'unit_display': unit_display_name(unit_eff),
             'display_label': parameter_label_with_unit(cname, unit_eff, from_cname=True),

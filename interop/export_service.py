@@ -10,6 +10,7 @@ from astropy.io import fits
 from django.contrib.contenttypes.models import ContentType
 
 from analysis.auxil.fileio import read2dict
+from analysis.auxil.multi_fit_hdf5 import get_fit_parameters_dict, is_multi_fit_v2, list_fits
 from interop.astra_errors import errors_from_aots_raw, write_astra_param
 from interop.rv_export import rv_fits_from_data, rv_points_from_analysis
 from interop.sed_export import sed_model_from_analysis
@@ -347,8 +348,7 @@ def export_astra_package(project, star_ids: list[int], options: ExportOptions | 
                 else:
                     source, filter_name = f'lc-fit-{analysis.pk}', ''
                 photometry_out['lcFits'].setdefault(source, [])
-                lc_entry = _analysis_to_lc_fit(analysis, bp)
-                if lc_entry:
+                for lc_entry in _analysis_to_lc_fits(analysis, bp):
                     if filter_name:
                         lc_entry['filter'] = filter_name
                     photometry_out['lcFits'][source].append(lc_entry)
@@ -392,8 +392,40 @@ def _analysis_to_spectral_fits(analysis: Analysis, bp: BlobPool) -> list[dict]:
     )
 
 
-def _analysis_to_lc_fit(analysis: Analysis, bp: BlobPool) -> dict | None:
-    entry = {
+# AOTS light-curve fit parameter -> (ASTRA value key, ASTRA error key).
+_LC_FIT_EXPORT_MAP = {
+    'p': ('period', 'periodErr'),
+    'q': ('q', 'qErr'),
+    'incl': ('incl', 'inclErr'),
+    'r1': ('r1', 'r1Err'),
+    'r2': ('r2', 'r2Err'),
+    'vscale': ('vscale', 'vscaleErr'),
+    't1': ('t1', 't1Err'),
+    't2': ('t2', 't2Err'),
+    't0': ('t0BJD', 't0BJDErr'),
+}
+
+
+def _apply_lc_fit_parameters(entry: dict, params) -> None:
+    if not isinstance(params, dict):
+        return
+    for key, (val_key, err_key) in _LC_FIT_EXPORT_MAP.items():
+        if key not in params:
+            continue
+        value, err_l, err_u = errors_from_aots_raw(params[key])
+        write_astra_param(
+            entry,
+            value_key=val_key,
+            err_key=err_key,
+            value=value,
+            err_l=err_l,
+            err_u=err_u,
+        )
+
+
+def _analysis_to_lc_fits(analysis: Analysis, bp: BlobPool) -> list[dict]:
+    """One ASTRA LC fit per FITS/<fit_id> of a container (legacy files: one)."""
+    legacy = {
         'id': _external_id(analysis),
         'isBestFit': analysis.is_best_fit,
         'label': analysis.name,
@@ -401,33 +433,29 @@ def _analysis_to_lc_fit(analysis: Analysis, bp: BlobPool) -> dict | None:
     try:
         data = read2dict(analysis.datafile.path)
     except Exception:
-        return entry
-    params = data.get('PARAMETERS', {})
-    if isinstance(params, dict):
-        lc_map = {
-            'p': ('period', 'periodErr'),
-            'q': ('q', 'qErr'),
-            'incl': ('incl', 'inclErr'),
-            'r1': ('r1', 'r1Err'),
-            'r2': ('r2', 'r2Err'),
-            'vscale': ('vscale', 'vscaleErr'),
-            't1': ('t1', 't1Err'),
-            't2': ('t2', 't2Err'),
-            't0': ('t0BJD', 't0BJDErr'),
+        return [legacy]
+    if not is_multi_fit_v2(data, 'lightcurve_fit'):
+        _apply_lc_fit_parameters(legacy, data.get('PARAMETERS', {}))
+        return [legacy]
+
+    external_ids = dict(
+        InteropSubFitRecord.objects.filter(
+            analysis=analysis, source=InteropSubFitRecord.SOURCE_ASTRA,
+        ).values_list('fit_id', 'external_id')
+    )
+    entries = []
+    for fit_meta in list_fits(data, category='lightcurve_fit'):
+        fit_id = fit_meta['id']
+        entry = {
+            'id': external_ids.get(fit_id) or fit_id,
+            'isBestFit': fit_meta['is_best_fit'],
+            'label': fit_meta.get('label') or analysis.name,
         }
-        for key, (val_key, err_key) in lc_map.items():
-            if key not in params:
-                continue
-            value, err_l, err_u = errors_from_aots_raw(params[key])
-            write_astra_param(
-                entry,
-                value_key=val_key,
-                err_key=err_key,
-                value=value,
-                err_l=err_l,
-                err_u=err_u,
-            )
-    return entry
+        _apply_lc_fit_parameters(
+            entry, get_fit_parameters_dict(data, fit_id, category='lightcurve_fit'),
+        )
+        entries.append(entry)
+    return entries
 
 
 def _analysis_to_rv(analysis: Analysis, bp: BlobPool) -> dict:

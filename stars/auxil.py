@@ -491,14 +491,13 @@ def update_photometry(cleaned_data, project, star_id, from_vizier):
 
 
 def _parameter_display_value(param) -> str:
-    return rf"{param.rvalue()} &pm; {param.rerror()}"
+    return param.display_value()
 
 
 def _consensus_result_display(name: str, result) -> str:
-    from analysis.models.default_values import round_value
+    from analysis.models.default_values import format_value_with_errors
 
-    error = result.error_l if result.error_l == result.error_u else result.error_l
-    return rf"{round_value(result.value, name, result.error_l)} &pm; {round_value(error, name, result.error_l)}"
+    return format_value_with_errors(result.value, result.error_l, result.error_u, name)
 
 
 def _parameter_provenance_label(param) -> str:

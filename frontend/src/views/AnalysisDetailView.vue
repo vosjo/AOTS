@@ -41,6 +41,8 @@ interface AnalysisParameter {
   unit_display: string
   rvalue: number
   rerror: number
+  /** '± e' or '+u/−l' (asymmetric), rounded like rvalue. */
+  error_display: string
   valid: boolean
 }
 
@@ -77,6 +79,8 @@ interface FitParameter {
   value: number
   error_l: number
   error_u: number
+  rvalue: number
+  error_display: string
   unit_display: string
 }
 
@@ -84,7 +88,7 @@ interface DisplayedParameter {
   key: string
   display_label: string
   value: number
-  error: number
+  error: string
   valid: boolean | null
   parameterPk?: number
 }
@@ -240,8 +244,8 @@ const displayedParameters = computed((): DisplayedParameter[] => {
     return fitParams.value.map((param, idx) => ({
       key: `${param.cname}-${idx}`,
       display_label: param.display_label,
-      value: param.value,
-      error: (param.error_u + param.error_l) / 2,
+      value: param.rvalue,
+      error: param.error_display,
       valid: null,
     }))
   }
@@ -249,7 +253,7 @@ const displayedParameters = computed((): DisplayedParameter[] => {
     key: String(param.pk),
     display_label: param.display_label,
     value: param.rvalue,
-    error: param.rerror,
+    error: param.error_display,
     valid: param.valid,
     parameterPk: param.pk,
   }))
@@ -882,7 +886,7 @@ async function onFitFileSelected(event: Event) {
                       {{ param.display_label }}
                     </th>
                     <td>{{ param.rvalue }}</td>
-                    <td>{{ param.rerror }}</td>
+                    <td>{{ param.error_display }}</td>
                   </tr>
                 </tbody>
               </table>

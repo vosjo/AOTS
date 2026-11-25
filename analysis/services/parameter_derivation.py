@@ -44,11 +44,15 @@ def delete_dependent_derived(param):
 
 
 def setup_derived_on_create(dpar):
-    if find_sources(dpar):
+    if not find_sources(dpar):
+        return False
+    try:
         calculate(dpar)
-        dpar.average = True
-        return True
-    return False
+    except (ValueError, ZeroDivisionError):
+        # Inputs outside the formula's domain (e.g. i = 0, e >= 1).
+        return False
+    dpar.average = True
+    return True
 
 
 def refresh_derived_parameter(dpar):

@@ -1,6 +1,7 @@
 """Re-ingest best-fit parameters for multi-fit containers (e.g. after SED migration)."""
 
 from django.core.management.base import BaseCommand
+from django.db import transaction
 
 from analysis.auxil.multi_fit_hdf5 import repair_model_datatypes
 from analysis.categories import AnalysisCategory
@@ -54,6 +55,7 @@ class Command(BaseCommand):
         dry_run = options['dry_run']
         fix_datatypes = options['fix_model_datatypes']
         updated = 0
+        failed: list[int] = []
         for analysis in qs.iterator():
             if not category_supports_multi_fit(analysis.category):
                 continue
@@ -68,9 +70,23 @@ class Command(BaseCommand):
                         self.stdout.write(f'Analysis {analysis.pk}: fixed {nfix} model datatype(s)')
                 except Exception as exc:
                     self.stdout.write(self.style.WARNING(f'Analysis {analysis.pk}: datatype repair failed: {exc}'))
-            sync_fits_from_hdf5(analysis)
-            count = reingest_best_fit_parameters(analysis)
+            # One analysis per transaction: reingest deletes the old parameters
+            # before reading the file, so a broken file must roll that back.
+            try:
+                with transaction.atomic():
+                    sync_fits_from_hdf5(analysis)
+                    count = reingest_best_fit_parameters(analysis)
+            except Exception as exc:
+                failed.append(analysis.pk)
+                self.stdout.write(self.style.ERROR(
+                    f'Analysis {analysis.pk}: skipped, parameters unchanged ({type(exc).__name__}: {exc})',
+                ))
+                continue
             self.stdout.write(f'Analysis {analysis.pk}: {count} parameters')
             updated += 1
 
         self.stdout.write(self.style.SUCCESS(f'Done: {updated} analyses'))
+        if failed:
+            self.stdout.write(self.style.WARNING(
+                f'{len(failed)} analysis file(s) could not be read: {", ".join(map(str, failed))}',
+            ))

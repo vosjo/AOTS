@@ -71,7 +71,7 @@ class IngestionTests(TestCase):
 
     def test_rv_category_defines_derived_parameters(self):
         params = category_derived_parameters(AnalysisCategory.RV_CURVE)
-        self.assertEqual(params, 'q,msini1,msini2,asini1,asini2,mmin2')
+        self.assertEqual(params, 'q,msini1,msini2,asini1,asini2,mmin2,mcomp2,mdyn1,mdyn2,a')
 
     @patch('analysis.services.analysis_ingestion.read_analyses.get_basic_info')
     @patch('analysis.models.analysis_model.Analysis.get_data')

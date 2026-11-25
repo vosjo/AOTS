@@ -21,6 +21,7 @@ PARAMETER_DISPLAY: dict[str, str] = {
     'e': 'Eccentricity e',
     'k': 'Semiamplitude K',
     'omega': 'Argument of periastron ω',
+    'incl': 'Inclination i',
     'p': 'Orbital period P',
     't0': 'Epoch T₀',
     'v0': 'Systemic velocity γ',
@@ -64,7 +65,10 @@ DERIVED_PARAMETER_DISPLAY: dict[str, str] = {
     'asini': 'Projected semi-major axis a sin i',
     'r': 'Radius R',
     'm': 'Mass M',
-    'mmin': 'Minimum companion mass M₂,min (sin i = 1)',
+    'mmin': 'Companion minimum mass M',
+    'mcomp': 'Companion mass M',
+    'mdyn': 'Dynamical mass M',
+    'a': 'Semi-major axis a',
 }
 
 # Storage unit -> display string (Unicode solar symbols for web output).
@@ -256,7 +260,7 @@ PLOTTER_GROUP_ASTROMETRY = 'Distance & proper motion'
 PLOTTER_GROUP_STELLAR = 'Stellar parameters'
 
 ORBIT_PARAMETER_BASES = frozenset({
-    'p', 't0', 'e', 'omega', 'k', 'v0', 'q', 'msini', 'asini', 'mmin',
+    'p', 't0', 'e', 'omega', 'incl', 'k', 'v0', 'q', 'msini', 'asini', 'mmin', 'mcomp', 'mdyn', 'a',
 })
 
 ASTROMETRY_PARAMETER_BASES = frozenset({

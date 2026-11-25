@@ -98,7 +98,7 @@ class Star(models.Model):
             p = get_consensus_parameter(self, name, component=0)
             if p is not None:
                 provenance = consensus_provenance_display(self, p, name, component=0)
-                pars.append((name, p.unit, f"{p.rvalue()} &pm; {p.rerror()}", provenance))
+                pars.append((name, p.unit, p.display_value(), provenance))
 
         return pars
 
@@ -118,8 +118,8 @@ class Star(models.Model):
             p1 = get_consensus_parameter(self, name, component=1)
             p2 = get_consensus_parameter(self, name, component=2)
 
-            v1 = f"{p1.rvalue()} &pm; {p1.rerror()}" if p1 is not None else "/"
-            v2 = f"{p2.rvalue()} &pm; {p2.rerror()}" if p2 is not None else "/"
+            v1 = p1.display_value() if p1 is not None else "/"
+            v2 = p2.display_value() if p2 is not None else "/"
 
             if p1 is not None or p2 is not None:
                 unit = p1.unit if p1 is not None else p2.unit

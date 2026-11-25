@@ -38,12 +38,13 @@ PARAMETER_DECIMALS = {
     't0': 3,
     'e': 3,
     'omega': 2,
+    'incl': 1,
     'K': 2,
     'v0': 2,
 }
 
 #   Derived parameter base names (display metadata in parameter_labels.py)
-DERIVED_PARAMETER_NAMES = ('q', 'msini', 'asini', 'r', 'm', 'mmin')
+DERIVED_PARAMETER_NAMES = ('q', 'msini', 'asini', 'r', 'm', 'mmin', 'mcomp', 'mdyn', 'a')
 
 #   Default parameters and corresponding default units
 DEFAULT_PARAMETERS = {
@@ -51,6 +52,7 @@ DEFAULT_PARAMETERS = {
     'k1': 'km/s',
     'k2': 'km/s',
     'omega': 'deg',
+    'incl': 'deg',
     'p': 'd',
     't0': 'd',
     'v01': 'km/s',
@@ -142,12 +144,43 @@ def round_value(value, name=None, error=None):
     return np.round(value, 3)
 
 
+# Errors differing by at most this fraction are shown as one ± error (the same
+# tolerance ASTRA interop uses to decide whether to write ErrUp/ErrDown).
+NEARLY_SYMMETRIC_REL_TOL = 0.10
+
+
+def errors_nearly_symmetric(error_l, error_u):
+    largest = max(abs(error_l or 0), abs(error_u or 0))
+    return largest <= 0 or abs((error_l or 0) - (error_u or 0)) <= NEARLY_SYMMETRIC_REL_TOL * largest
+
+
+def rounding_error(error_l, error_u):
+    """Smaller positive error: a large upper error must not coarsen the value."""
+    errors = [e for e in (error_l, error_u) if e and e > 0]
+    return min(errors) if errors else None
+
+
+def format_errors(error_l, error_u, name=None):
+    """'± e' for (nearly) symmetric errors, else '+u/−l', rounded to the smaller error."""
+    err = rounding_error(error_l, error_u)
+    if errors_nearly_symmetric(error_l, error_u):
+        return f'± {round_value(((error_l or 0) + (error_u or 0)) / 2, name, err)}'
+    return f'+{round_value(error_u or 0, name, err)}/−{round_value(error_l or 0, name, err)}'
+
+
+def format_value_with_errors(value, error_l, error_u, name=None):
+    """'v ± e' or 'v +u/−l' (see format_errors)."""
+    rounded = round_value(value, name, rounding_error(error_l, error_u))
+    return f'{rounded} {format_errors(error_l, error_u, name)}'
+
+
 # -- PARAMETER sorting
 PARAMETER_ORDER = {
     'p': 0,
     't0': 1,
     'e': 2,
     'omega': 3,
+    'incl': 3,
     'K': 4,
     'v0': 5,
 

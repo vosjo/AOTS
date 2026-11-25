@@ -11,7 +11,7 @@ from django.core.files import File
 from django.db import transaction
 
 from analysis.categories import AnalysisCategory
-from analysis.models import Analysis
+from analysis.models import Analysis, Parameter
 from analysis.services.fit_contribution import FitContributionError, contribute_to_parent
 from analysis.models import ParameterSource
 from analysis.services import parameter_io
@@ -360,6 +360,7 @@ _SUMMARY_FIELDS = (
     ('rvPeriod', 'rvEPeriod', 'p', 0, 'd'),
     ('teff', 'e_teff', 'teff', 1, 'K'),
     ('logg', 'e_logg', 'logg', 1, 'dex'),
+    ('photIncl', 'photEIncl', 'incl', 0, 'deg'),
     ('sedMass1', 'sedEMass1', 'm', 1, 'solMass'),
     ('sedRadius1', 'sedERadius1', 'rad', 1, 'solRad'),
     ('sedLum1', 'sedELum1', 'L', 1, 'solLum'),
@@ -380,6 +381,10 @@ def _import_summary_parameters(project, star, astra_star: dict) -> None:
             astra_star.get(f'{err_key}Up'),
             astra_star.get(f'{err_key}Down'),
         )
+        # A re-import replaces the values of the previous one instead of piling up.
+        Parameter.objects.filter(
+            star=star, name=name, component=component, parameter_source=source, analysis__isnull=True,
+        ).delete()
         parameter_io.create_measurement(
             star=star,
             name=name,
@@ -391,11 +396,6 @@ def _import_summary_parameters(project, star, astra_star: dict) -> None:
             parameter_source=source,
             run_after=False,
         )
+    # Also creates derived parameters these values enable (e.g. the companion
+    # mass from the SED mass), which the RV curve could not get on ingestion.
     parameter_io.after_star_parameters_batch(star)
-
-    # Derived parameters needing these values (e.g. the minimum companion mass
-    # from the SED mass) could not be created when the analyses came in.
-    from analysis.services.parameter_derivation import sync_derived_for_analysis
-
-    for analysis in Analysis.objects.filter(star=star):
-        sync_derived_for_analysis(analysis)

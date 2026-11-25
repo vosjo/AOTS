@@ -7,6 +7,7 @@ from analysis.categories import (
     category_label,
 )
 from analysis.models import Analysis, Parameter
+from analysis.models.default_values import format_errors
 from analysis.parameter_labels import (
     effective_parameter_unit,
     parameter_label_with_unit,
@@ -93,6 +94,7 @@ class AnalysisListSerializer(ObjectPermissionFieldsMixin, ProjectFieldGuardMixin
 class AnalysisParameterSerializer(ModelSerializer):
     rvalue = SerializerMethodField()
     rerror = SerializerMethodField()
+    error_display = SerializerMethodField()
     display_label = SerializerMethodField()
     unit_display = SerializerMethodField()
 
@@ -108,13 +110,17 @@ class AnalysisParameterSerializer(ModelSerializer):
             'display_label',
             'value',
             'error',
+            'error_l',
+            'error_u',
             'rvalue',
             'rerror',
+            'error_display',
             'valid',
         ]
         read_only_fields = (
             'pk', 'cname', 'name', 'component', 'unit', 'unit_display',
-            'display_label', 'value', 'error', 'rvalue', 'rerror',
+            'display_label', 'value', 'error', 'error_l', 'error_u', 'rvalue', 'rerror',
+            'error_display',
         )
 
     def get_display_label(self, obj):
@@ -130,6 +136,9 @@ class AnalysisParameterSerializer(ModelSerializer):
 
     def get_rerror(self, obj):
         return obj.rerror()
+
+    def get_error_display(self, obj):
+        return format_errors(obj.error_l, obj.error_u, obj.name)
 
 
 class AnalysisDetailSerializer(AnalysisListSerializer):

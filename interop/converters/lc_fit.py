@@ -9,7 +9,7 @@ import uuid
 import numpy as np
 
 from analysis.auxil.multi_fit_hdf5 import write_multi_fit_v2
-from interop.astra_errors import read_astra_param_errors
+from interop.astra_errors import finite_astra_value, read_astra_param_errors
 from interop.blob_pool import BlobReader
 
 
@@ -76,9 +76,10 @@ def build_lc_fit_hdf5(
         ('t0', 't0BJD', 't0BJDErr', 'd'),
     )
     for pname, vkey, ekey, unit in lc_param_map:
-        if vkey not in lc_fit:
+        # ASTRA writes unset values as null; a 0 would e.g. become i = 0 deg.
+        value = finite_astra_value(lc_fit.get(vkey))
+        if value is None:
             continue
-        value = float(lc_fit.get(vkey, 0) or 0)
         _, err_l, err_u = read_astra_param_errors(lc_fit, ekey)
         parameters[pname] = (value, err_l, err_u, unit)
 

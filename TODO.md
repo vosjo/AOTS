@@ -55,6 +55,10 @@
 - [x] Parameter overview: compact Value column + expandable „Other measurements“
 - [ ] Per-star policy overrides (optional)
 - [x] Weighted average: inverse-variance mean and combined uncertainty (`parameter_averaging.calculate_average`)
+- [x] Asymmetric errors are stored (`error_l`/`error_u`), ingested in the right order and shown as `v +u/−l` (`format_value_with_errors`)
+- [x] Asymmetric errors for derived parameters: inputs sampled from split normals, value at the central inputs, errors from the 16th/84th percentiles, unphysical samples dropped (`parameter_derivation.propagate`)
+- [x] Inclination `incl` and the parameters it enables: dynamical masses `mdyn1`/`mdyn2`, companion mass `mcomp2`, semi-major axis `a`; missing derived parameters are created once their inputs arrive (`parameter_io.create_missing_derived`)
+- [ ] Weighted-average consensus combines asymmetric errors into one symmetric error (single-source consensus keeps both); define a rule for asymmetric inputs
 
 See [docs/architecture.md](docs/architecture.md) for domain models, service layers, and I/O conventions.
 

@@ -67,6 +67,14 @@ Multiple ASTRA fits for the same spectrum, light curve, or star are merged into 
 
 **Unset values:** ASTRA writes unset numbers as JSON `null` (e.g. `K2` of every SB1 fit, second-component parameters of one-component fits). Import skips them instead of storing zeros.
 
+## Round trip: originals
+
+Import keeps each ASTRA object as an `InteropOriginal` (per project): star, photometry container, spectrum, spectral fit, RV curve (points keyed by BJD and component, fits by id), light curve (per source), light-curve fit and SED model. Binary arrays AOTS does not use (error spectra, telluric transmission, masks, flags, magnitudes, …) are stored in an npz file next to it (`interop/originals.py`).
+
+Export overlays the AOTS entry on the original: values AOTS manages win (names, parameters, fits, flags it knows), everything else comes back unchanged. Objects deleted in AOTS are not exported; objects added in AOTS are exported as before. Fields where AOTS only has placeholders keep the original: RV point `id`/`source`/`time`, SED `components`/`objectName`/`isBestFit`/`observed`, the `has…` flags, and an unset RV `t0` (ASTRA states the epoch through `phi`). Light curves go back verbatim while AOTS still has all their points; otherwise AOTS rebuilds them. Gaia DR3 values stay star fields (`gmag`, `bp`, `rp`) for stars from ASTRA instead of also becoming photometry points.
+
+Data imported before originals existed is exported as before; importing the package again fills in the originals.
+
 ## SB2 (double-lined) radial velocities
 
 ASTRA tags every RV point with `component` (1 = primary, 2 = secondary) and stores the secondary semi-amplitude as `K2` (`K2Err`, `K2ErrUp`/`K2ErrDown`). Both stars share `period`, `ecc`, `omega`, `phi` and `gamma`; the secondary moves in antiphase.

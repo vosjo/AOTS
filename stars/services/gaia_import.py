@@ -176,6 +176,64 @@ def _store_parameter(
     )
 
 
+def store_gaia_dr3_values(
+    star,
+    *,
+    photometry: dict[str, tuple[float, float] | None],
+    parallax: tuple[float, float] | None = None,
+    pmra: tuple[float, float] | None = None,
+    pmdec: tuple[float, float] | None = None,
+    replace_existing: bool = True,
+) -> tuple[list[str], list[str]]:
+    """
+    Store Gaia DR3 photometry ({band: (mag, err)}) and astrometry ((value, err)
+    in mas, mas/yr) as photometry bands and 'Gaia DR3' catalog parameters, plus
+    the derived mag / bp_rp / absolute_g_mag. Used for VizieR and ASTRA imports.
+
+    Returns (fields_updated, warnings).
+    """
+    source = get_or_create_gaia_dr3_source(star.project)
+    fields_updated: list[str] = []
+    warnings: list[str] = []
+    if replace_existing:
+        _delete_gaia_dr3_measurements(star, source, list(ALL_GAIA_PARAMETER_NAMES))
+
+    for band, measurement in photometry.items():
+        if measurement is None:
+            continue
+        _replace_photometry_band(star, band, measurement[0], measurement[1])
+        fields_updated.append(f'photometry:{band}')
+
+    for name, measurement in (('parallax', parallax), ('pmra', pmra), ('pmdec', pmdec)):
+        if measurement is not None:
+            _store_parameter(star, source, name, measurement[0], measurement[1], 'mas')
+            fields_updated.append(name)
+
+    def band(name):
+        return photometry.get(name) or (None, None)
+
+    derived = derive_catalog_parameters(
+        gmag=band('GAIA3.G')[0],
+        gmag_err=band('GAIA3.G')[1],
+        bpmag=band('GAIA3.BP')[0],
+        bpmag_err=band('GAIA3.BP')[1],
+        rpmag=band('GAIA3.RP')[0],
+        rpmag_err=band('GAIA3.RP')[1],
+        parallax_mas=parallax[0] if parallax else None,
+        parallax_err_mas=parallax[1] if parallax else None,
+    )
+    for name, (value, error, unit) in derived.items():
+        _store_parameter(star, source, name, value, error, unit)
+        fields_updated.append(name)
+    if photometry.get('GAIA3.G') and parallax and 'absolute_g_mag' not in derived:
+        warnings.append(
+            'absolute_g_mag not stored (parallax non-positive or parallax error > 0.1 mas).',
+        )
+    if fields_updated:
+        parameter_io.after_star_parameters_batch(star)
+    return fields_updated, warnings
+
+
 def import_gaia_dr3_for_star(star, *, replace_existing: bool = True) -> GaiaImportResult:
     """
     Fetch Gaia DR3 data from Vizier and store photometry + catalog parameters.
@@ -203,80 +261,30 @@ def import_gaia_dr3_for_star(star, *, replace_existing: bool = True) -> GaiaImpo
         )
 
     row = gaia_data[0][0]
-    source = get_or_create_gaia_dr3_source(star.project)
-    fields_updated: list[str] = []
-    warnings: list[str] = []
 
-    if replace_existing:
-        _delete_gaia_dr3_measurements(star, source, list(ALL_GAIA_PARAMETER_NAMES))
-
-    band_map = [
-        ('GAIA3.G', 'Gmag', 'e_Gmag'),
-        ('GAIA3.BP', 'BPmag', 'e_BPmag'),
-        ('GAIA3.RP', 'RPmag', 'e_RPmag'),
-    ]
-    gmag = gmag_err = bpmag = bpmag_err = rpmag = rpmag_err = None
-
-    for band, mag_col, err_col in band_map:
-        if not _is_valid_value(row[mag_col]):
-            continue
-        mag = _float_value(row[mag_col])
+    def value(col, err_col):
+        if not _is_valid_value(row[col]):
+            return None
         err = _float_value(row[err_col]) if _is_valid_value(row[err_col]) else 0.0
-        _replace_photometry_band(star, band, mag, err)
-        fields_updated.append(f'photometry:{band}')
-        if band == 'GAIA3.G':
-            gmag, gmag_err = mag, err
-        elif band == 'GAIA3.BP':
-            bpmag, bpmag_err = mag, err
-        elif band == 'GAIA3.RP':
-            rpmag, rpmag_err = mag, err
+        return _float_value(row[col]), err
 
-    parallax_mas = parallax_err_mas = None
-    if _is_valid_value(row['Plx']) and _is_valid_value(row['e_Plx']):
-        parallax_mas = _float_value(row['Plx'])
-        parallax_err_mas = _float_value(row['e_Plx'])
-        _store_parameter(star, source, 'parallax', parallax_mas, parallax_err_mas, 'mas')
-        fields_updated.append('parallax')
+    def astrometry(col, err_col):
+        if _is_valid_value(row[col]) and _is_valid_value(row[err_col]):
+            return _float_value(row[col]), _float_value(row[err_col])
+        return None
 
-    if _is_valid_value(row['pmRA']) and _is_valid_value(row['e_pmRA']):
-        _store_parameter(
-            star, source, 'pmra',
-            _float_value(row['pmRA']), _float_value(row['e_pmRA']), 'mas',
-        )
-        fields_updated.append('pmra')
-
-    if _is_valid_value(row['pmDE']) and _is_valid_value(row['e_pmDE']):
-        _store_parameter(
-            star, source, 'pmdec',
-            _float_value(row['pmDE']), _float_value(row['e_pmDE']), 'mas',
-        )
-        fields_updated.append('pmdec')
-
-    derived = derive_catalog_parameters(
-        gmag=gmag,
-        gmag_err=gmag_err,
-        bpmag=bpmag,
-        bpmag_err=bpmag_err,
-        rpmag=rpmag,
-        rpmag_err=rpmag_err,
-        parallax_mas=parallax_mas,
-        parallax_err_mas=parallax_err_mas,
+    fields_updated, warnings = store_gaia_dr3_values(
+        star,
+        photometry={
+            'GAIA3.G': value('Gmag', 'e_Gmag'),
+            'GAIA3.BP': value('BPmag', 'e_BPmag'),
+            'GAIA3.RP': value('RPmag', 'e_RPmag'),
+        },
+        parallax=astrometry('Plx', 'e_Plx'),
+        pmra=astrometry('pmRA', 'e_pmRA'),
+        pmdec=astrometry('pmDE', 'e_pmDE'),
+        replace_existing=replace_existing,
     )
-    for name, (value, error, unit) in derived.items():
-        _store_parameter(star, source, name, value, error, unit)
-        fields_updated.append(name)
-
-    if (
-        gmag is not None
-        and parallax_mas is not None
-        and 'absolute_g_mag' not in derived
-    ):
-        warnings.append(
-            'absolute_g_mag not stored (parallax non-positive or parallax error > 0.1 mas).',
-        )
-
-    if fields_updated:
-        parameter_io.after_star_parameters_batch(star)
 
     if not fields_updated:
         return GaiaImportResult(

@@ -45,6 +45,19 @@ def _epoch_from_phase(rv_fit: dict, t_ref: float | None) -> tuple[float, float, 
     return t_ref - sign * phi * period, err_l * period, err_u * period, 'd'
 
 
+def _fit_label(rv_fit: dict, fit_id: str) -> str:
+    """Method plus ASTRA's fit statistics, shown when choosing between fits."""
+    label = rv_fit.get('method') or rv_fit.get('label') or fit_id
+    stats = []
+    rms = finite_astra_value(rv_fit.get('rms'))
+    chi2 = finite_astra_value(rv_fit.get('chi2'))
+    if rms:
+        stats.append(f'rms {rms:.2f} km/s')
+    if chi2:
+        stats.append(f'χ² {chi2:.1f}')
+    return f'{label} · {", ".join(stats)}' if stats else label
+
+
 def _fit_parameters(rv_fit: dict, *, t_ref: float | None = None) -> dict[str, tuple[float, float, float, str]]:
     mapping = {
         'K': ('KErr', 'km/s'),
@@ -122,7 +135,7 @@ def build_rv_hdf5(
         fit_id = rv_fit.get('id') or str(uuid.uuid4())
         fits_out.append({
             'id': fit_id,
-            'label': rv_fit.get('method') or rv_fit.get('label') or fit_id,
+            'label': _fit_label(rv_fit, fit_id),
             'is_best_fit': bool(rv_fit.get('isBestFit')),
             'method': rv_fit.get('method') or '',
             'parameters': _fit_parameters(rv_fit, t_ref=t_ref),

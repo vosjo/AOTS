@@ -18,7 +18,8 @@ from analysis.services import parameter_io
 from interop.astra_errors import err_bounds_from_astra, finite_astra_value
 from interop.astra_package import read_astra_package
 from interop.converters import lc_fit, rv, sed, spectral_fit, spectrum, lightcurve
-from interop.models import InteropImportBatch, InteropRecord, InteropSubFitRecord
+from interop.models import InteropImportBatch, InteropOriginal, InteropRecord, InteropSubFitRecord
+from interop.originals import rv_point_key, store_original
 from interop.star_match import apply_identifiers, match_star
 from observations.models import LightCurve, Photometry, SpecFile, Spectrum
 from stars.models import Star
@@ -33,6 +34,18 @@ class ImportResult:
     created_lightcurves: int = 0
     created_analyses: int = 0
     warnings: list[str] = field(default_factory=list)
+
+
+def _rv_original(rv_container: dict) -> dict:
+    """RV container with points and fits keyed for matching on export."""
+    points = {}
+    for point in rv_container.get('points') or []:
+        time = point.get('time') or {}
+        bjd = time.get('bjd') if isinstance(time, dict) else None
+        if bjd is not None:
+            points[rv_point_key(bjd, point.get('component') or 1)] = point
+    fits = {fit.get('id'): fit for fit in rv_container.get('fits') or [] if fit.get('id')}
+    return dict(rv_container, points=points, fits=fits)
 
 
 def _link_record(batch, source, external_id, obj):
@@ -199,10 +212,29 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
                 result.created_stars += 1
             apply_identifiers(star, astra_star)
             _link_record(batch, InteropRecord.SOURCE_ASTRA, astra_id, star)
+            # Originals let export write back what AOTS does not model (interop/originals.py).
+            def keep(kind, external_id, obj, exclude=()):
+                store_original(
+                    project=project, kind=kind, external_id=external_id, obj=obj,
+                    reader=reader, batch=batch, exclude=exclude,
+                )
+
+            keep(InteropOriginal.KIND_STAR, astra_id, astra_star, exclude=('spectra', 'rv', 'photometry'))
+            if astra_star.get('photometry'):
+                keep(
+                    InteropOriginal.KIND_PHOTOMETRY, astra_id, astra_star['photometry'],
+                    exclude=('lightcurves', 'lcFits', 'sedModels', 'points'),
+                )
 
             spectrum_map: dict[str, Spectrum] = {}
             for spec_obj in astra_star.get('spectra') or []:
                 spec_id = spec_obj.get('id') or str(uuid.uuid4())
+                # Kept even when the spectrum is skipped as already imported, so a
+                # re-import fills in originals for data imported before.
+                keep(InteropOriginal.KIND_SPECTRUM, spec_id, spec_obj, exclude=('fits',))
+                for fit in spec_obj.get('fits') or []:
+                    if fit.get('id'):
+                        keep(InteropOriginal.KIND_SPECTRAL_FIT, fit['id'], fit)
                 coadd = spectrum.is_coadd(spec_obj)
                 fits_path = spectrum.write_spectrum_fits(
                     spec_obj, reader, ra=ra, dec=dec, objectname=star.name,
@@ -263,6 +295,7 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
             lc_map: dict[tuple[str, str], LightCurve] = {}
             for source_key, lc_obj in (photometry.get('lightcurves') or {}).items():
                 source = str(source_key)
+                keep(InteropOriginal.KIND_LIGHTCURVE, f'{astra_id}:lc:{source}', lc_obj)
                 for filter_name, indices in lightcurve.lightcurve_filter_groups(lc_obj, reader):
                     split = indices is not None
                     lc_id = f'{astra_id}:lc:{source}:{filter_name}' if split else f'{astra_id}:lc:{source}'
@@ -302,6 +335,7 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
                     if fit_lc is None and len(source_lcs) == 1:
                         fit_lc = next(iter(source_lcs.values()))
                     fit_id = fit.get('id') or str(uuid.uuid4())
+                    keep(InteropOriginal.KIND_LC_FIT, fit_id, fit)
                     h5 = lc_fit.build_lc_fit_hdf5(
                         fit, reader, star_name=star.name, ra=ra, dec=dec,
                     )
@@ -316,6 +350,7 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
 
             for sed_model in (photometry.get('sedModels') or []):
                 sed_id = sed_model.get('id') or str(uuid.uuid4())
+                keep(InteropOriginal.KIND_SED_MODEL, sed_id, sed_model)
                 h5 = sed.build_sed_hdf5(
                     sed_model, reader, star_name=star.name, ra=ra, dec=dec,
                 )
@@ -330,6 +365,7 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
             rv_container = astra_star.get('rv')
             if rv_container:
                 rv_id = rv_container.get('id') or f'{astra_id}:rv'
+                keep(InteropOriginal.KIND_RV, rv_id, _rv_original(rv_container))
                 h5 = rv.build_rv_hdf5(rv_container, star_name=star.name, ra=ra, dec=dec)
                 if _create_analysis_from_path(
                     project, star, h5, AnalysisCategory.RV_CURVE,
@@ -370,6 +406,24 @@ _SUMMARY_FIELDS = (
 )
 
 
+def _import_gaia_catalog(star, astra_star: dict) -> None:
+    """ASTRA's Gaia DR3 photometry and astrometry, stored like a Gaia DR3 fetch."""
+    from stars.services.gaia_import import store_gaia_dr3_values
+
+    def pair(key, err_key):
+        value = finite_astra_value(astra_star.get(key))
+        return None if value is None else (value, finite_astra_value(astra_star.get(err_key)) or 0.0)
+
+    photometry = {
+        'GAIA3.G': pair('gmag', 'e_gmag'),
+        'GAIA3.BP': pair('bp', 'e_bp'),
+        'GAIA3.RP': pair('rp', 'e_rp'),
+    }
+    astrometry = {'parallax': pair('plx', 'e_plx'), 'pmra': pair('pmra', 'e_pmra'), 'pmdec': pair('pmdec', 'e_pmdec')}
+    if any(photometry.values()) or any(astrometry.values()):
+        store_gaia_dr3_values(star, photometry=photometry, **astrometry)
+
+
 def _import_summary_parameters(project, star, astra_star: dict) -> None:
     source = _parameter_source(project)
     for astra_key, err_key, name, component, unit in _SUMMARY_FIELDS:
@@ -396,6 +450,8 @@ def _import_summary_parameters(project, star, astra_star: dict) -> None:
             parameter_source=source,
             run_after=False,
         )
+    _import_gaia_catalog(star, astra_star)
+
     # Also creates derived parameters these values enable (e.g. the companion
     # mass from the SED mass), which the RV curve could not get on ingestion.
     parameter_io.after_star_parameters_batch(star)

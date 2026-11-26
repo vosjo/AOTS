@@ -42,3 +42,9 @@ def user(db):
         username='fixtureuser',
         password='testpass123',
     )
+
+
+@pytest.fixture(autouse=True)
+def _isolated_media_root(settings, tmp_path):
+    """Keep uploads and generated files of tests out of the real media folder."""
+    settings.MEDIA_ROOT = str(tmp_path / 'media')

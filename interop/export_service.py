@@ -23,7 +23,8 @@ from interop.converters.spectrum import COADD_KIND, COADD_SUFFIX
 from interop.rv_time import astra_time_json
 from analysis.services.parameter_consensus import get_consensus_parameter
 from interop.lc_time import astra_native_scale, native_time_to_bjd
-from interop.models import InteropRecord, InteropSubFitRecord
+from interop.models import InteropOriginal, InteropRecord, InteropSubFitRecord
+from interop.originals import load_original, merge_with_original, rv_point_key
 from observations.models import LightCurve, Photometry, Spectrum
 from stars.models import Identifier, Star
 from stars.photometry_bands import BAND_WAVELENGTHS
@@ -100,7 +101,8 @@ def _star_identifiers(star: Star) -> dict:
         if name.startswith('TIC '):
             data['tic'] = name.replace('TIC ', '').strip()
         elif name.startswith('Gaia'):
-            data['sourceId'] = name
+            # ASTRA stores the bare Gaia source id ('Gaia DR3 123…' -> '123…').
+            data['sourceId'] = name.split()[-1]
         elif name.startswith('J') and len(name) > 10:
             data['jname'] = name
     data.update(_star_catalog_fields(star))
@@ -287,8 +289,14 @@ def export_astra_package(project, star_ids: list[int], options: ExportOptions | 
                     for analysis in Analysis.objects.filter(
                         star=star, spectrum=spec, category=AnalysisCategory.SPECTRAL_FIT,
                     ):
-                        entry['fits'].extend(_analysis_to_spectral_fits(analysis, bp))
-                spectra_out.append(entry)
+                        entry['fits'].extend(
+                            merge_with_original(fit, project, InteropOriginal.KIND_SPECTRAL_FIT, bp)
+                            for fit in _analysis_to_spectral_fits(analysis, bp)
+                        )
+                # Times come from the spectrum header; the original keeps ASTRA's scale and exposure.
+                spectra_out.append(merge_with_original(
+                    entry, project, InteropOriginal.KIND_SPECTRUM, bp, prefer_original=('time',),
+                ))
 
         photometry_out: dict = {
             'points': [],
@@ -298,7 +306,14 @@ def export_astra_package(project, star_ids: list[int], options: ExportOptions | 
         }
         star_photos: list[Photometry] = []
         if opts.include_photometry:
-            star_photos = list(Photometry.objects.filter(star=star))
+            # ASTRA keeps Gaia DR3 as star fields (gmag, bp, rp); as points (also for
+            # SED carriers) only for stars that did not come from ASTRA.
+            star_original = load_original(project, InteropOriginal.KIND_STAR, star_json['id'])
+            gaia_as_fields = star_original is not None and star_original.payload.get('gmag') is not None
+            star_photos = [
+                photo for photo in Photometry.objects.filter(star=star)
+                if not (gaia_as_fields and photo.band in _GAIA_BAND_ASTRA)
+            ]
             for photo in star_photos:
                 wl = _photo_wavelength(photo)
                 point = {
@@ -318,7 +333,7 @@ def export_astra_package(project, star_ids: list[int], options: ExportOptions | 
                 source, filter_name = _lc_source_and_filter(lc)
                 by_source.setdefault(source, []).append((lc, filter_name))
             for source, members in by_source.items():
-                entry = _lightcurve_entry(members, bp)
+                entry = _lightcurve_from_original(project, source, members, bp) or _lightcurve_entry(members, bp)
                 if entry is not None:
                     photometry_out['lightcurves'][source] = entry
 
@@ -328,7 +343,9 @@ def export_astra_package(project, star_ids: list[int], options: ExportOptions | 
                 if star_photos
                 else None
             )
-            for analysis in Analysis.objects.filter(star=star, category=AnalysisCategory.SED_FIT):
+            sed_analyses = Analysis.objects.filter(star=star, category=AnalysisCategory.SED_FIT)
+            sed_count = sed_analyses.count()
+            for analysis in sed_analyses:
                 sed_entry = sed_model_from_analysis(
                     analysis,
                     bp,
@@ -336,7 +353,12 @@ def export_astra_package(project, star_ids: list[int], options: ExportOptions | 
                     observed_points=observed_for_sed,
                 )
                 if sed_entry:
-                    photometry_out['sedModels'].append(sed_entry)
+                    # AOTS keeps no best flag for single-file SED fits: a star's only SED is its best.
+                    sed_entry['isBestFit'] = bool(analysis.is_best_fit) or sed_count == 1
+                    photometry_out['sedModels'].append(merge_with_original(
+                        sed_entry, project, InteropOriginal.KIND_SED_MODEL, bp,
+                        prefer_original=('components', 'objectName', 'isBestFit', 'observed'),
+                    ))
 
         if star_photos and not _sed_models_have_observed(photometry_out['sedModels']):
             photometry_out['sedModels'].append(_photometry_sed_carrier(star, star_photos))
@@ -351,19 +373,28 @@ def export_astra_package(project, star_ids: list[int], options: ExportOptions | 
                 for lc_entry in _analysis_to_lc_fits(analysis, bp):
                     if filter_name:
                         lc_entry['filter'] = filter_name
-                    photometry_out['lcFits'][source].append(lc_entry)
+                    photometry_out['lcFits'][source].append(
+                        merge_with_original(lc_entry, project, InteropOriginal.KIND_LC_FIT, bp),
+                    )
 
         if opts.include_photometry or opts.include_lightcurves or opts.include_sed_models or opts.include_lc_fits:
-            star_json['photometry'] = photometry_out
+            star_json['photometry'] = merge_with_original(
+                photometry_out, project, InteropOriginal.KIND_PHOTOMETRY, bp, external_id=star_json['id'],
+            )
 
         if opts.include_rv:
             rv_analysis = Analysis.objects.filter(star=star, category=AnalysisCategory.RV_CURVE).first()
             if rv_analysis:
-                star_json['rv'] = _analysis_to_rv(rv_analysis, bp)
+                star_json['rv'] = _analysis_to_rv(rv_analysis, bp, project)
 
         if spectra_out:
             star_json['spectra'] = spectra_out
-        stars_out.append(star_json)
+        # Catalog values, kinematics, flags, bibcodes, … AOTS does not manage.
+        # has* flags summarise ASTRA's own data, which ASTRA recomputes anyway.
+        stars_out.append(merge_with_original(
+            star_json, project, InteropOriginal.KIND_STAR, bp,
+            prefer_original=('hasGaia', 'hasTess', 'hasAtlas', 'hasZtf', 'hasBlackgem'),
+        ))
 
     return write_astra_package(
         stars_out,
@@ -458,11 +489,79 @@ def _analysis_to_lc_fits(analysis: Analysis, bp: BlobPool) -> list[dict]:
     return entries
 
 
-def _analysis_to_rv(analysis: Analysis, bp: BlobPool) -> dict:
+def _analysis_to_rv(analysis: Analysis, bp: BlobPool, project) -> dict:
     path = analysis.datafile.path
     data = read2dict(path)
-    return {
+    entry = {
         'id': _external_id(analysis),
         'points': rv_points_from_analysis(analysis),
         'fits': rv_fits_from_data(data, hdf5_path=path),
     }
+    original = load_original(project, InteropOriginal.KIND_RV, entry['id'])
+    if original is None:
+        return entry
+    points, fits = original.payload.get('points') or {}, original.payload.get('fits') or {}
+    merged_points = []
+    for point in entry['points']:
+        known = points.get(rv_point_key(point['time']['bjd'], point.get('component') or 1))
+        # Ids, provenance (source, rvSource, spectrum links) and ASTRA's time object
+        # are only placeholders on the AOTS side.
+        merged_points.append(
+            _merge_dict(known, point, prefer_original=('id', 'source', 'time')) if known else point,
+        )
+    merged_fits = []
+    for fit in entry['fits']:
+        known = fits.get(fit['id'])
+        if not known:
+            merged_fits.append(fit)
+            continue
+        # ASTRA leaves t0 unset and states the epoch through phi (exported
+        # from AOTS' t0); keep it unset rather than introducing a new value.
+        keep = _RV_T0_KEYS if not known.get('t0') else ()
+        merged_fits.append(_merge_dict(known, fit, prefer_original=keep))
+    return original.merge(
+        dict(entry, points=merged_points, fits=merged_fits), bp, skip=('points', 'fits'),
+    )
+
+
+_RV_T0_KEYS = ('t0', 't0Err', 't0ErrUp', 't0ErrDown')
+
+
+def _merge_dict(original: dict, entry: dict, prefer_original: tuple[str, ...] = ()) -> dict:
+    """Blob-free original object (RV point/fit) overlaid with the AOTS entry."""
+    merged = {k: v for k, v in original.items() if k not in entry or k in prefer_original}
+    for key, value in entry.items():
+        if key not in prefer_original or key not in original:
+            merged[key] = value
+        elif isinstance(value, dict) and isinstance(original[key], dict):
+            merged[key] = {**value, **original[key]}   # e.g. time: ASTRA's keys win
+    return merged
+
+
+def _lightcurve_from_original(project, source: str, members, bp: BlobPool) -> dict | None:
+    """
+    The imported ASTRA light curve, if AOTS still has all of its points.
+
+    AOTS cannot edit light-curve points, so then the original (native time
+    scale, MJD, magnitudes, quality and user flags) is exact; a changed point
+    count means curves were removed or added and AOTS rebuilds the entry.
+    """
+    external_ids = InteropRecord.objects.filter(
+        source=InteropRecord.SOURCE_ASTRA,
+        content_type=ContentType.objects.get_for_model(LightCurve),
+        object_id__in=[lc.pk for lc, _ in members],
+        external_id__contains=':lc:',
+    ).values_list('external_id', flat=True)
+    prefixes = {ext.split(':lc:', 1)[0] for ext in external_ids}
+    if len(prefixes) != 1:
+        return None
+    original = load_original(project, InteropOriginal.KIND_LIGHTCURVE, f'{prefixes.pop()}:lc:{source}')
+    if original is None:
+        return None
+    try:
+        n_points = sum(len(fits.getdata(lc.lcfile.path)) for lc, _ in members)
+    except Exception:
+        return None
+    if n_points != original.payload.get('n'):
+        return None
+    return original.restore(original.payload, bp)

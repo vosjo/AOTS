@@ -89,5 +89,5 @@ class LightcurveFilterTests(TestCase):
         self.assertEqual(lc_fit['id'], 'lc-fit-c')
         self.assertEqual(lc_fit['incl'], 75.0)
         self.assertEqual((lc_fit['inclErrUp'], lc_fit['inclErrDown']), (1.0, 3.0))
-        # ASTRA's null q was not stored as 0, so nothing comes back for it.
-        self.assertNotIn('q', lc_fit)
+        # ASTRA's null q was not stored as 0 and comes back as it was.
+        self.assertIsNone(lc_fit['q'])

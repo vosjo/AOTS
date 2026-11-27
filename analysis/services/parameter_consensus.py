@@ -97,6 +97,7 @@ def list_measurement_candidates(star, name: str, component: int):
         star=star,
         component=component,
         valid=True,
+        fixed=False,   # held fixed in a fit: no measurement
         average=False,
     )
     qs = _filter_by_name(qs, name)
@@ -433,13 +434,19 @@ def sync_consensus_for_star(star) -> None:
     """Refresh all consensus cache rows for one star."""
     from analysis.models.parameters import Parameter
 
-    seen = set()
-    for param in Parameter.objects.filter(star=star, average=False, valid=True):
-        key = (param.name.lower(), param.component)
-        if key in seen:
-            continue
-        seen.add(key)
-        sync_consensus_cache(star, param.name, param.component)
+    names: dict[tuple[str, int], str] = {}
+    for name, component in Parameter.objects.filter(
+        star=star, average=False, valid=True, fixed=False,
+    ).values_list('name', 'component'):
+        names.setdefault((name.lower(), component), name)
+    # Cache rows whose measurements are gone (deleted, renamed or now marked
+    # fixed) are synced too, which removes them.
+    for name, component in _non_derived_consensus_qs(consensus_queryset(star=star)).values_list(
+        'name', 'component',
+    ):
+        names.setdefault((name.lower(), component), name)
+    for (_, component), name in names.items():
+        sync_consensus_cache(star, name, component)
 
 
 def refresh_project_consensus(project) -> None:

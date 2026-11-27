@@ -4,9 +4,25 @@ from analysis.services import parameter_io
 from . import read_analyses
 
 
+def _rv_statistics(analmethod, data) -> dict:
+    """Measurement statistics (ΔRV, mean RV, log p) of an RV curve."""
+    from analysis.auxil.rv_hdf5 import (
+        get_measurements_table,
+        is_rv_curve_v2,
+        rv_measurement_statistics,
+    )
+    from analysis.categories import AnalysisCategory
+
+    if analmethod.category != AnalysisCategory.RV_CURVE or not is_rv_curve_v2(data):
+        return {}
+    mtable = get_measurements_table(data)
+    return rv_measurement_statistics(mtable) if mtable is not None else {}
+
+
 def create_parameters(analmethod, data):
     """Adds all parameters from the analfile."""
     parameters = read_analyses.get_parameters(data)
+    parameters.update(_rv_statistics(analmethod, data))
     for name, value in parameters.items():
         if name == 't0':
             name = 't00'
@@ -25,6 +41,7 @@ def create_parameters(analmethod, data):
             error_l=value[1],
             error_u=value[2],
             unit=value[3],
+            fixed=len(value) > 4 and bool(value[4]),
             analysis=analmethod,
             run_after=False,
         )

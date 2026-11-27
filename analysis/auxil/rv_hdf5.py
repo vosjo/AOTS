@@ -175,7 +175,8 @@ def _write_parameters_group(parent: h5py.Group, parameters: dict[str, tuple]) ->
     if not parameters:
         return
     grp = parent.create_group('PARAMETERS')
-    for name, (value, err_l, err_u, unit) in parameters.items():
+    # Records are (value, err_l, err_u, unit[, fixed]).
+    for name, (value, err_l, err_u, unit, *flags) in parameters.items():
         dtype = np.dtype([
             ('value', 'f8'),
             ('err_l', 'f8'),
@@ -185,6 +186,8 @@ def _write_parameters_group(parent: h5py.Group, parameters: dict[str, tuple]) ->
         ds = grp.create_dataset(name, data=arr)
         if unit:
             ds.attrs['unit'] = unit
+        if flags and flags[0]:
+            ds.attrs['fixed'] = True
 
 
 def _write_model_group(parent: h5py.Group, model: dict[str, np.ndarray], *, xlabel: str = 'time', ylabel: str = 'rv') -> None:
@@ -349,3 +352,47 @@ __all__ = [
     'write_migrated_v2_file',
     'write_rv_curve_v2',
 ]
+
+
+def rv_measurement_statistics(mtable: dict[str, np.ndarray]) -> dict[str, list]:
+    """
+    ΔRV, mean RV and log p of the primary's active (unflagged) measurements,
+    as ASTRA computes them (Star::recomputeRVMetrics, computeLogP).
+
+    log p is log10 of the chi-squared probability that the RV is constant
+    around the 1/σ-weighted mean. Returns parameter records
+    {name: [value, error_l, error_u, unit]}; empty for fewer than two points.
+    """
+    from scipy.stats import chi2
+
+    rv = np.asarray(mtable['rv'], dtype=float)
+    active = np.isfinite(rv)
+    if mtable.get('component') is not None:
+        active &= mtable['component'] != 2
+    if mtable.get('flagged') is not None:
+        active &= ~mtable['flagged']
+    err = total_rv_error(mtable)
+    rv = rv[active]
+    err = err[active] if err is not None else np.zeros(rv.size)
+    if rv.size < 2:
+        return {}
+
+    i_max, i_min = int(np.argmax(rv)), int(np.argmin(rv))
+    delta_err = float(np.hypot(err[i_max], err[i_min]))
+    spread = float(np.std(rv, ddof=1))
+    stats = {
+        'delta_rv': [float(rv[i_max] - rv[i_min]), delta_err, delta_err, 'km/s'],
+        'rv_mean': [float(np.mean(rv)), spread, spread, 'km/s'],
+    }
+
+    weighted = err > 0
+    if weighted.sum() >= 2:
+        values, sigma = rv[weighted], err[weighted]
+    else:
+        values, sigma = rv, np.ones(rv.size)
+    mean = np.sum(values / sigma) / np.sum(1.0 / sigma)
+    chisq = float(np.sum(((values - mean) / sigma) ** 2))
+    logp = float(chi2.logsf(chisq, values.size - 1) / np.log(10))
+    if np.isfinite(logp):
+        stats['logp'] = [logp, 0.0, 0.0, '']
+    return stats

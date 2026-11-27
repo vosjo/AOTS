@@ -18,7 +18,7 @@ from interop.blob_pool import BlobReader
 SPECTRAL_PARAM_MAP = {
     'teff': ('teff', 'teffErr', 'K'),
     'logg': ('logg', 'loggErr', 'dex'),
-    'he': ('he', 'heErr', ''),
+    'he': ('he', 'heErr', 'dex'),   # log(n_He/n_H)
     'vsini': ('vsini', 'vsiniErr', 'km/s'),
     'rv': ('rv', 'rvErr', 'km/s'),
     'metal': ('metal', 'metalErr', 'dex'),
@@ -40,7 +40,10 @@ def _astra_param(fit: dict, value_key: str, err_key: str, unit: str):
     if value is None:
         return None
     _, err_l, err_u = read_astra_param_errors(fit, err_key)
-    return value, err_l, err_u, unit
+    # ASTRA gives parameters held fixed in the fit (e.g. v_micro 0, He -1) no
+    # error. They are kept, marked fixed: no measurement, but part of the fit.
+    fixed = not err_l and not err_u
+    return value, err_l, err_u, unit, fixed
 
 
 def spectral_fit_component_count(fit: dict) -> int:

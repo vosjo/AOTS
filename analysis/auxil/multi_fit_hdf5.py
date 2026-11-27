@@ -167,7 +167,8 @@ def _write_parameters_group(parent: h5py.Group, parameters: dict[str, tuple]) ->
     if not parameters:
         return
     grp = parent.create_group('PARAMETERS')
-    for name, (value, err_l, err_u, unit) in parameters.items():
+    # Records are (value, err_l, err_u, unit[, fixed]).
+    for name, (value, err_l, err_u, unit, *flags) in parameters.items():
         dtype = np.dtype([
             ('value', 'f8'),
             ('err_l', 'f8'),
@@ -177,6 +178,8 @@ def _write_parameters_group(parent: h5py.Group, parameters: dict[str, tuple]) ->
         ds = grp.create_dataset(name, data=arr)
         if unit:
             ds.attrs['unit'] = unit
+        if flags and flags[0]:
+            ds.attrs['fixed'] = True
 
 
 def _write_model_group(

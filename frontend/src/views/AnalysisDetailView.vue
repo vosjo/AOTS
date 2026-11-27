@@ -44,6 +44,8 @@ interface AnalysisParameter {
   /** '± e' or '+u/−l' (asymmetric), rounded like rvalue. */
   error_display: string
   valid: boolean
+  /** Held fixed in the fit: no measurement, not used for consensus values. */
+  fixed: boolean
 }
 
 interface RelatedAnalysis {
@@ -81,6 +83,7 @@ interface FitParameter {
   error_u: number
   rvalue: number
   error_display: string
+  fixed: boolean
   unit_display: string
 }
 
@@ -89,6 +92,7 @@ interface DisplayedParameter {
   display_label: string
   value: number
   error: string
+  fixed: boolean
   valid: boolean | null
   parameterPk?: number
 }
@@ -246,6 +250,7 @@ const displayedParameters = computed((): DisplayedParameter[] => {
       display_label: param.display_label,
       value: param.rvalue,
       error: param.error_display,
+      fixed: param.fixed,
       valid: null,
     }))
   }
@@ -254,6 +259,7 @@ const displayedParameters = computed((): DisplayedParameter[] => {
     display_label: param.display_label,
     value: param.rvalue,
     error: param.error_display,
+    fixed: param.fixed,
     valid: param.valid,
     parameterPk: param.pk,
   }))
@@ -830,7 +836,14 @@ async function onFitFileSelected(event: Event) {
                       {{ param.display_label }}
                     </th>
                     <td>{{ param.value }}</td>
-                    <td>{{ param.error }}</td>
+                    <td
+                      v-if="param.fixed"
+                      class="italic text-aots-muted"
+                      title="Held fixed in the fit: not a measurement, not used for consensus values"
+                    >
+                      {{ param.error }}
+                    </td>
+                    <td v-else>{{ param.error }}</td>
                     <td>
                       <input
                         v-if="param.parameterPk != null && param.valid != null"

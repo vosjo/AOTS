@@ -120,7 +120,7 @@ def _fit_from_analysis_file(
             'uploaded_by_user_id': uid,
             'uploaded_by_username': uname,
             'parameters': {
-                name: (vals[0], vals[1], vals[2], vals[3])
+                name: tuple(vals)
                 for name, vals in params.items()
             },
             'model_xlabel': 'wavelength',

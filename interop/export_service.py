@@ -428,7 +428,9 @@ _LC_FIT_EXPORT_MAP = {
     'p': ('period', 'periodErr'),
     'q': ('q', 'qErr'),
     'incl': ('incl', 'inclErr'),
-    'r1': ('r1', 'r1Err'),
+    'rrel1': ('r1', 'r1Err'),
+    'rrel2': ('r2', 'r2Err'),
+    'r1': ('r1', 'r1Err'),     # fits imported before the rename
     'r2': ('r2', 'r2Err'),
     'vscale': ('vscale', 'vscaleErr'),
     't1': ('t1', 't1Err'),

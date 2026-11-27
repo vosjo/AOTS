@@ -81,6 +81,10 @@ class Parameter(models.Model):
 
     valid = models.BooleanField(default=True)
 
+    # Held fixed in the fit: an input of the analysis, not a measurement.
+    # Shown, but never used for consensus values or derived parameters.
+    fixed = models.BooleanField(default=False)
+
     # Materialized consensus cache metadata (average=True rows only).
     # The ``average`` flag marks the cached consensus row, not a semantic average.
     consensus_rule = models.CharField(max_length=40, blank=True, default='')
@@ -127,7 +131,7 @@ class Parameter(models.Model):
         return round_value(self.error_u, self.name, rounding_error(self.error_l, self.error_u))
 
     def display_value(self):
-        return format_value_with_errors(self.value, self.error_l, self.error_u, self.name)
+        return format_value_with_errors(self.value, self.error_l, self.error_u, self.name, fixed=self.fixed)
 
     def __str__(self):
         if self.analysis_id:

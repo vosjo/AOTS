@@ -25,7 +25,7 @@ RV_SYSTEM_PARAMETERS = ('p', 't0', 'e', 'omega', 'v0')
 RV_COMPONENT_PARAMETERS = ('k',)
 
 # Stellar parameters from spectral analyses.
-SPECTRAL_PARAMETERS = ('teff', 'logg', 'rad', 'z', 'vmicro', 'vrot', 'dilution')
+SPECTRAL_PARAMETERS = ('teff', 'logg', 'rad', 'z', 'mh', 'vmicro', 'vrot', 'dilution', 'he')
 
 # SED / photometric fit parameters.
 SED_PARAMETERS = ('ebv', 'L', 'd')

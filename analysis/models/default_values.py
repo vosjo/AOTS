@@ -31,8 +31,18 @@ PARAMETER_DECIMALS = {
     'rad': 2,
     'ebv': 3,
     'z': 2,
+    'mh': 2,
     'vmicro': 1,
     'vrot': 0,
+    'he': 2,
+    'rrel': 3,
+    'vscale': 1,
+    'ebv_sfd': 3,
+    'logtheta': 2,
+    'ruwe': 2,
+    'delta_rv': 1,
+    'logp': 1,
+    'rv_mean': 1,
     'dilution': 2,
     'p': 3,
     't0': 3,
@@ -65,9 +75,19 @@ DEFAULT_PARAMETERS = {
     'teff': 'K',
     'logg': 'dex',
     'z': 'dex',
+    'mh': 'dex',            # overall metallicity [M/H] (ASTRA/SYNTHE "metal"), not [Fe/H]
     'vmicro': 'km/s',
     'vrot': 'km/s',
     'dilution': '',
+    'he': 'dex',            # log n(He)/n(H)
+    'rrel': '',             # radius relative to the semi-major axis, R/a (LC fits)
+    'vscale': 'km/s',       # light-curve velocity scale K1 + K2
+    'ebv_sfd': 'mag',       # E(B-V) of the SFD dust map along the line of sight
+    'logtheta': '',         # log angular diameter (SED fits)
+    'ruwe': '',             # Gaia astrometric renormalised unit weight error
+    'delta_rv': 'km/s',     # RV range of the primary's measurements
+    'logp': '',             # log false-alarm probability of a constant RV
+    'rv_mean': 'km/s',      # mean RV of the primary's measurements
 }
 
 #   Parameter aliases
@@ -78,6 +98,9 @@ PARAMETER_ALIASES = {
     't0': ['t'],
     'logg': ['log_g'],
     'z': ['met'],
+    'mh': ['metal'],
+    'vrot': ['vsini'],
+    'vmicro': ['micro', 'xi'],
 }
 
 #   Unit aliases
@@ -160,6 +183,10 @@ def rounding_error(error_l, error_u):
     return min(errors) if errors else None
 
 
+# Shown instead of an error for parameters held fixed in a fit.
+FIXED_ERROR_DISPLAY = 'fixed'
+
+
 def format_errors(error_l, error_u, name=None):
     """'± e' for (nearly) symmetric errors, else '+u/−l', rounded to the smaller error."""
     err = rounding_error(error_l, error_u)
@@ -168,8 +195,10 @@ def format_errors(error_l, error_u, name=None):
     return f'+{round_value(error_u or 0, name, err)}/−{round_value(error_l or 0, name, err)}'
 
 
-def format_value_with_errors(value, error_l, error_u, name=None):
-    """'v ± e' or 'v +u/−l' (see format_errors)."""
+def format_value_with_errors(value, error_l, error_u, name=None, *, fixed=False):
+    """'v ± e' or 'v +u/−l' (see format_errors); 'v (fixed)' for a value held fixed in a fit."""
+    if fixed:
+        return f'{round_value(value, name)} ({FIXED_ERROR_DISPLAY})'
     rounded = round_value(value, name, rounding_error(error_l, error_u))
     return f'{rounded} {format_errors(error_l, error_u, name)}'
 
@@ -190,6 +219,7 @@ PARAMETER_ORDER = {
     'm': 12,
     'ebv': 13,
     'z': 14,
+    'mh': 14,
     'vmicro': 15,
     'vrot': 16,
     'dilution': 17,

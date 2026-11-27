@@ -396,6 +396,9 @@ _SUMMARY_FIELDS = (
     ('rvPeriod', 'rvEPeriod', 'p', 0, 'd'),
     ('teff', 'e_teff', 'teff', 1, 'K'),
     ('logg', 'e_logg', 'logg', 1, 'dex'),
+    ('he', 'e_he', 'he', 1, 'dex'),
+    # Gaia RUWE travels with ASTRA's SED models (see _summary_values).
+    ('ruwe', 'ruweErr', 'ruwe', 0, ''),
     ('photIncl', 'photEIncl', 'incl', 0, 'deg'),
     ('sedMass1', 'sedEMass1', 'm', 1, 'solMass'),
     ('sedRadius1', 'sedERadius1', 'rad', 1, 'solRad'),
@@ -424,16 +427,28 @@ def _import_gaia_catalog(star, astra_star: dict) -> None:
         store_gaia_dr3_values(star, photometry=photometry, **astrometry)
 
 
+def _summary_values(astra_star: dict) -> dict:
+    """Star summary fields plus the Gaia RUWE of the (best) SED model."""
+    models = (astra_star.get('photometry') or {}).get('sedModels') or []
+    models = sorted(models, key=lambda m: not m.get('isBestFit'))
+    ruwe = next((m['ruwe'] for m in models if finite_astra_value(m.get('ruwe')) is not None), None)
+    return dict(astra_star, ruwe=ruwe) if ruwe is not None else astra_star
+
+
 def _import_summary_parameters(project, star, astra_star: dict) -> None:
     source = _parameter_source(project)
+    summary = _summary_values(astra_star)
     for astra_key, err_key, name, component, unit in _SUMMARY_FIELDS:
-        value = finite_astra_value(astra_star.get(astra_key))
+        value = finite_astra_value(summary.get(astra_key))
         if not value:
             continue
+        # ASTRA's He comes from the adopted spectral fit; without an error it was
+        # held fixed there (e.g. -1), not measured: kept, but marked fixed.
+        fixed = name == 'he' and not finite_astra_value(summary.get(err_key))
         err_l, err_u = err_bounds_from_astra(
-            astra_star.get(err_key) or 0,
-            astra_star.get(f'{err_key}Up'),
-            astra_star.get(f'{err_key}Down'),
+            summary.get(err_key) or 0,
+            summary.get(f'{err_key}Up'),
+            summary.get(f'{err_key}Down'),
         )
         # A re-import replaces the values of the previous one instead of piling up.
         Parameter.objects.filter(
@@ -447,6 +462,7 @@ def _import_summary_parameters(project, star, astra_star: dict) -> None:
             error_u=err_u,
             error_l=err_l,
             unit=unit,
+            fixed=fixed,
             parameter_source=source,
             run_after=False,
         )

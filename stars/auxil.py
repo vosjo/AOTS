@@ -549,7 +549,8 @@ def get_params(star_id, *, catalog_only=False):
         for name in pNames:
             consensus = get_consensus_parameter(star, name, comp)
             result = resolve(star, name, comp)
-            pinfo = name_qs.filter(name__exact=name).first()
+            # Prefer a measurement over a value held fixed in a fit.
+            pinfo = name_qs.filter(name__exact=name).order_by('fixed', 'pk').first()
 
             if consensus:
                 display_value = _parameter_display_value(consensus)
@@ -573,6 +574,19 @@ def get_params(star_id, *, catalog_only=False):
                 for param in list_other_measurements(
                     star, name, comp, catalog_only=catalog_only,
                 )
+            ]
+            # Values held fixed in fits never enter the consensus; list them marked.
+            shown_pk = pinfo.pk if pinfo is not None and not (consensus or result) else None
+            others += [
+                {
+                    'parameter_id': param.pk,
+                    'value': _parameter_display_value(param),
+                    'provenance': provenance_label_for_parameter(param),
+                }
+                for param in (name_qs if catalog_only else base_qs).filter(name__exact=name, fixed=True)
+                .exclude(pk=shown_pk)
+                .select_related('parameter_source', 'analysis')
+                .order_by('pk')
             ]
 
             params.append({

@@ -10,6 +10,7 @@ rest (telluric fits, masks, flags, catalog values, ids, …) comes back unchange
 from __future__ import annotations
 
 import io
+import json
 import uuid
 from typing import Any
 
@@ -164,3 +165,38 @@ def merge_with_original(
 def rv_point_key(bjd: float, component: int) -> str:
     """Identity of an RV point across import and export (AOTS keeps no point ids)."""
     return f'{float(bjd):.6f}|{2 if int(component or 1) == 2 else 1}'
+
+
+# Spectrum keys shown as provenance (ASTRA StarPackage spectrumToJson).
+_ORIGIN_FIELDS = (
+    ('origin', 'origin'), ('originId', 'origin_id'), ('isCoadd', 'is_coadd'),
+    ('file', 'file'), ('modeKey', 'mode_key'), ('derivedKind', 'derived_kind'),
+)
+
+
+def spectrum_provenance(spectrum) -> dict | None:
+    """Where ASTRA got an imported spectrum from (archive, file, mode), if known."""
+    from django.contrib.contenttypes.models import ContentType
+
+    from interop.models import InteropRecord
+
+    external_id = InteropRecord.objects.filter(
+        source=InteropRecord.SOURCE_ASTRA,
+        content_type=ContentType.objects.get_for_model(spectrum),
+        object_id=spectrum.pk,
+    ).values_list('external_id', flat=True).first()
+    original = load_original(spectrum.project, InteropOriginal.KIND_SPECTRUM, external_id)
+    if original is None:
+        return None
+    payload = original.payload
+    info = {target: payload[key] for key, target in _ORIGIN_FIELDS if payload.get(key) not in (None, '')}
+    try:
+        meta = json.loads(payload.get('originMeta') or '{}')
+    except (TypeError, ValueError):
+        meta = {}
+    # Archive metadata varies per archive; only flat values are worth showing.
+    info['meta'] = [
+        [key, value] for key, value in (meta.items() if isinstance(meta, dict) else [])
+        if isinstance(value, (str, int, float, bool)) and value != ''
+    ]
+    return info

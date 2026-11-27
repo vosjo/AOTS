@@ -110,12 +110,13 @@ def get_basic_info(data):
 
 def _parameter_record_to_dict(parameter):
     if isinstance(parameter, (list, tuple)):
-        value, err_l, err_u, unit = parameter
+        value, err_l, err_u, unit, *flags = parameter
         return {
             'value': value,
             'err_l': err_l,
             'err_u': err_u,
             'unit': unit,
+            'fixed': bool(flags and flags[0]),
         }
     record = dict(parameter)
     if 'err_l' not in record and 'err' in record:
@@ -125,9 +126,13 @@ def _parameter_record_to_dict(parameter):
 
 
 def _record_to_tuple(record):
+    """[value, error_l, error_u, unit], plus True for a parameter held fixed in the fit."""
     err_l = record['err_l']
     err_u = record['err_u']
-    return [record['value'], err_l, err_u, record['unit']]
+    out = [record['value'], err_l, err_u, record['unit']]
+    if record.get('fixed'):
+        out.append(True)
+    return out
 
 
 def unit_homogenisation(unit, parameter_name):
@@ -243,23 +248,32 @@ def get_parameters_special_sedfit(data):
     ci = data['results']['iminimize']['CI'] if 'iminimize' in data['results'] else data['results']['igrid_search']['CI']
 
     upper, lower = '_u', '_l'
+    # CI keys held fixed or prescribed in the fit (written by the ASTRA import).
+    raw_fixed = ci.get('fixed_params', [])
+    if isinstance(raw_fixed, (str, bytes)):
+        raw_fixed = [raw_fixed]
+    fixed_keys = {k.decode() if isinstance(k, bytes) else str(k) for k in raw_fixed}
 
     def _ci_tuple(key, unit):
         if key not in ci or key + upper not in ci or key + lower not in ci:
             return None
         # [value, error_l, error_u, unit], like every parameter record.
-        return [ci[key], ci[key] - ci[key + lower], ci[key + upper] - ci[key], unit]
+        record = [ci[key], ci[key] - ci[key + lower], ci[key + upper] - ci[key], unit]
+        if key in fixed_keys:
+            record.append(True)
+        return record
 
-    def _add_component_pair(base, unit):
+    def _add_component_pair(base, unit, name=None):
+        name = name or base
         t1 = _ci_tuple(base, unit)
         if t1 is not None:
-            results[base + '1'] = t1
+            results[name + '1'] = t1
         t2 = _ci_tuple(base + '2', unit)
         if t2 is not None:
-            results[base + '2'] = t2
+            results[name + '2'] = t2
 
     results = {}
-    for p, unit in [('ebv', 'mag'), ('d', 'pc')]:
+    for p, unit in [('ebv', 'mag'), ('d', 'pc'), ('ebv_sfd', 'mag'), ('logtheta', '')]:
         t = _ci_tuple(p, unit)
         if t is not None:
             results[p] = t
@@ -267,7 +281,6 @@ def get_parameters_special_sedfit(data):
     for p, unit in [
         ('teff', 'K'),
         ('logg', 'dex'),
-        ('z', 'dex'),
         ('vmicro', 'km/s'),
         ('vrot', 'km/s'),
         ('dilution', ''),
@@ -277,6 +290,8 @@ def get_parameters_special_sedfit(data):
         ('L', 'solLum'),
     ]:
         _add_component_pair(p, unit)
+    # ISIS (and ASTRA) metallicity "z" scales all metals: [M/H], not [Fe/H].
+    _add_component_pair('z', 'dex', name='mh')
 
     return parameter_homogenisation(results)
 
@@ -324,6 +339,7 @@ def _table_params_to_dict(pars: dict) -> dict:
                 'err_l': float(row['err_l']),
                 'err_u': float(row['err_u']),
                 'unit': unit,
+                'fixed': bool(meta.get('fixed', False)),
             }
         else:
             out[name] = raw

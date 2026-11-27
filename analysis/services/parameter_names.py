@@ -16,6 +16,11 @@ def resolve_ingest_parameter_name(pname: str) -> tuple[str, int] | None:
     """
     base, component = split_parameter_name(pname)
 
+    # 't' is an alias of the system epoch t0; 't1'/'t2' are not epochs of a
+    # component (light-curve fits use them for temperatures).
+    if base.lower() == 't' and component in (1, 2):
+        return None
+
     if base in DEFAULT_PARAMETERS:
         return base, component
 

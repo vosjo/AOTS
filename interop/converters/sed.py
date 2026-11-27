@@ -31,6 +31,19 @@ def _read_asym(obj: dict) -> tuple[float, float, float]:
     return value, err_l, err_u
 
 
+# ASTRA SEDParamStatus: 0 fitted, 1 prescribed (e.g. from spectroscopy), 2 fixed.
+# Neither of the latter is a result of the SED fit.
+SED_STATUS_NOT_FITTED = (1, 2)
+# CI group attribute listing the CI keys that were not fitted.
+CI_FIXED_ATTR = 'fixed_params'
+
+
+def _mark_ci_fixed(ci_grp, key: str) -> None:
+    keys = [k.decode() if isinstance(k, bytes) else str(k) for k in ci_grp.attrs.get(CI_FIXED_ATTR, [])]
+    if key not in keys:
+        ci_grp.attrs[CI_FIXED_ATTR] = keys + [key]
+
+
 def _write_component_ci(ci_grp, component: dict) -> None:
     idx = int(component.get('idx', 1) or 1)
 
@@ -56,6 +69,8 @@ def _write_component_ci(ci_grp, component: dict) -> None:
             continue
         key = ci_key(ci_base)
         _write_ci_scalar(ci_grp, key, value, err_l, err_u)
+        if component.get(f'{src_val}_st') in SED_STATUS_NOT_FITTED:
+            _mark_ci_fixed(ci_grp, key)
 
     for ci_base, json_key, med_json_key in (
         ('rad', 'R', 'R_med'),

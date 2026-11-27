@@ -7,7 +7,7 @@ from analysis.categories import (
     category_label,
 )
 from analysis.models import Analysis, Parameter
-from analysis.models.default_values import format_errors
+from analysis.models.default_values import FIXED_ERROR_DISPLAY, format_errors
 from analysis.parameter_labels import (
     effective_parameter_unit,
     parameter_label_with_unit,
@@ -116,11 +116,12 @@ class AnalysisParameterSerializer(ModelSerializer):
             'rerror',
             'error_display',
             'valid',
+            'fixed',
         ]
         read_only_fields = (
             'pk', 'cname', 'name', 'component', 'unit', 'unit_display',
             'display_label', 'value', 'error', 'error_l', 'error_u', 'rvalue', 'rerror',
-            'error_display',
+            'error_display', 'fixed',
         )
 
     def get_display_label(self, obj):
@@ -138,6 +139,8 @@ class AnalysisParameterSerializer(ModelSerializer):
         return obj.rerror()
 
     def get_error_display(self, obj):
+        if obj.fixed:
+            return FIXED_ERROR_DISPLAY
         return format_errors(obj.error_l, obj.error_u, obj.name)
 
 
@@ -353,6 +356,7 @@ class ParameterListSerializer(ModelSerializer):
             'error',
             'unit',
             'valid',
+            'fixed',
             'project',
             'parameter_source',
             'analysis',

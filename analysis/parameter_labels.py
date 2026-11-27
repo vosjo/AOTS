@@ -33,9 +33,19 @@ PARAMETER_DISPLAY: dict[str, str] = {
     'teff': 'Effective temperature T_eff',
     'logg': 'Surface gravity log g',
     'z': 'Metallicity [Fe/H]',
+    'mh': 'Metallicity [M/H]',
     'vmicro': 'Microturbulent velocity v_micro',
     'vrot': 'Rotational velocity v sin i',
     'dilution': 'Light dilution factor',
+    'he': 'Helium abundance log n(He)/n(H)',
+    'rrel': 'Relative radius R/a',
+    'vscale': 'Velocity scale K₁+K₂',
+    'ebv_sfd': 'Map reddening E(B-V) (SFD)',
+    'logtheta': 'Angular diameter log θ',
+    'ruwe': 'Gaia RUWE',
+    'delta_rv': 'RV range ΔRV',
+    'logp': 'RV variability log p',
+    'rv_mean': 'Mean RV',
     # Project-average parameters outside DEFAULT_PARAMETERS
     'parallax': 'Parallax',
     'pmdec': 'Proper motion (Dec.)',
@@ -261,6 +271,7 @@ PLOTTER_GROUP_STELLAR = 'Stellar parameters'
 
 ORBIT_PARAMETER_BASES = frozenset({
     'p', 't0', 'e', 'omega', 'incl', 'k', 'v0', 'q', 'msini', 'asini', 'mmin', 'mcomp', 'mdyn', 'a',
+    'vscale', 'delta_rv', 'logp', 'rv_mean',
 })
 
 ASTROMETRY_PARAMETER_BASES = frozenset({

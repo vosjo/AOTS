@@ -23,6 +23,7 @@ from interop.originals import rv_point_key, store_original
 from interop.star_match import apply_identifiers, match_star
 from observations.models import LightCurve, Photometry, SpecFile, Spectrum
 from stars.models import Star
+from stars.photometry_bands import BAND_WAVELENGTHS
 from stars.services import star_io
 
 
@@ -145,37 +146,58 @@ def _parameter_source(project, name='ASTRA import'):
     return obj
 
 
-def _import_photometry_point(project, star, point: dict, *, default_source: str) -> None:
-    source = _parameter_source(project)
-    band = point.get('passband') or point.get('filter') or point.get('band') or 'unknown'
+def _photometry_band(point: dict) -> str | None:
+    passband = str(point.get('passband') or point.get('filter') or point.get('band') or '').strip()
+    if not passband:
+        return None
+    if '.' in passband:   # already an AOTS band id (e.g. exported by AOTS)
+        return passband
+    system = str(point.get('system') or point.get('instrument') or '')
+    # ISIS "box" magnitudes are averages over spectra (e.g. IUE), not catalog
+    # bands; they stay in the SED fit's observed points only.
+    if system.lower() == 'box':
+        return None
+    return sed.astra_band_id(system, passband, str(point.get('vizier') or ''))
+
+
+def _import_photometry_point(star, point: dict, band: str, *, default_source: str) -> bool:
     mag = point.get('mag')
     if mag is None:
         mag = point.get('magnitude')
-    if mag is None:
-        return
-    instrument = point.get('system') or point.get('instrument') or default_source
+    err = float(point.get('magErr') or point.get('magnitudeErr') or point.get('error') or 0)
+    # Box fluxes and other non-magnitude entries carry no magnitude (0 ± 0).
+    if mag is None or (point.get('type') or 'magnitude') != 'magnitude' or (not mag and not err):
+        return False
+    wavelength = float(point.get('l') or point.get('wl') or point.get('wavelength') or 0)
     Photometry.objects.create(
         star=star,
-        band=str(band),
+        band=band,
         measurement=float(mag),
-        error=float(point.get('magErr') or point.get('magnitudeErr') or point.get('error') or 0),
+        error=err,
         unit='mag',
-        wavelength=float(point.get('l') or point.get('wl') or point.get('wavelength') or 0),
-        source=instrument,
+        wavelength=wavelength or BAND_WAVELENGTHS.get(band, 0),
+        source=str(point.get('system') or point.get('instrument') or default_source),
     )
+    return True
 
 
 def _import_photometry_points(project, star, photometry_container: dict) -> None:
-    seen: set[tuple[str, str]] = set()
+    """
+    The star's measured photometry: ``sedPoints`` (package v1.1, the SED
+    photometry ASTRA fits) and general ``points``. Bands use AOTS ids
+    (``2MASS.H``) so the star's SED plot finds their zero points; a band the
+    star already has (e.g. Gaia from the catalog, or a re-import) is kept.
+    """
+    existing = set(star.photometry_set.values_list('band', flat=True))
     for key in ('sedPoints', 'points'):
         for point in photometry_container.get(key) or []:
-            band = str(point.get('passband') or point.get('filter') or point.get('band') or 'unknown')
-            instrument = str(point.get('system') or point.get('instrument') or 'ASTRA import')
-            dedupe = (band, instrument)
-            if dedupe in seen:
+            if not isinstance(point, dict):
                 continue
-            seen.add(dedupe)
-            _import_photometry_point(project, star, point, default_source='ASTRA import')
+            band = _photometry_band(point)
+            if band is None or band in existing:
+                continue
+            if _import_photometry_point(star, point, band, default_source='ASTRA import'):
+                existing.add(band)
 
 
 def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = None) -> tuple[InteropImportBatch, ImportResult]:
@@ -353,6 +375,7 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
                 keep(InteropOriginal.KIND_SED_MODEL, sed_id, sed_model)
                 h5 = sed.build_sed_hdf5(
                     sed_model, reader, star_name=star.name, ra=ra, dec=dec,
+                    sed_points=photometry.get('sedPoints'),
                 )
                 if _create_analysis_from_path(
                     project, star, h5, AnalysisCategory.SED_FIT,

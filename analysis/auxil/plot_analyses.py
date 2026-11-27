@@ -61,6 +61,64 @@ DATA_EXTRA_COLORS = ('#009E73', '#CC79A7', '#56B4E9')
 PLOTTED_DATATYPES = ('continuous', 'discrete')
 
 
+# Photometry sources in SED plots (Okabe-Ito based; readable on light and dark themes).
+SOURCE_COLORS = ('#0072B2', '#E69F00', '#009E73', '#CC79A7', '#D55E00', '#56B4E9', '#999999', '#882255')
+
+
+def _decode_band(value) -> str:
+    return value.decode('utf-8', errors='replace') if isinstance(value, bytes) else str(value)
+
+
+def _photometry_source(band: str) -> str:
+    """Survey of a band label: "Gaia GBP" (ASTRA) or "GAIA3.BP" (AOTS) -> "Gaia" / "GAIA3"."""
+    band = band.strip()
+    if ' ' in band:
+        return band.split()[0]
+    if '.' in band:
+        return band.split('.')[0]
+    return band or 'Unknown'
+
+
+def _is_photometry(dataset) -> bool:
+    return 'photband' in (dataset.dtype.names or ())
+
+
+def _plot_photometry_by_source(
+    fig, name, dataset, *, colors, plot_theme, x_label=None, y_label=None, size=7,
+):
+    """
+    Observed SED photometry, one legend entry per source (Gaia, 2MASS, ...).
+    Points flagged in the fit (dataset "..._flagged") are drawn hollow.
+    """
+    xpar = get_attr(dataset, 'xpar', 'x')
+    ypar = get_attr(dataset, 'ypar', 'y')
+    flagged = bool(get_attr(dataset, 'flagged', False)) or name.endswith('flagged')
+    x = np.asarray(dataset[xpar], dtype=float)
+    y = np.asarray(dataset[ypar], dtype=float)
+    has_err = ypar + '_err' in dataset.dtype.names
+    yerr = np.asarray(dataset[ypar + '_err'], dtype=float) if has_err else None
+    bands = np.array([_decode_band(b) for b in dataset['photband']])
+    sources = np.array([_photometry_source(b) for b in bands])
+
+    renderers = []
+    for source in sorted(set(sources), key=str.lower):
+        sel = sources == source
+        color = colors.setdefault(source, SOURCE_COLORS[len(colors) % len(SOURCE_COLORS)])
+        label = f'{source} (flagged)' if flagged else source
+        data = {'x': x[sel], 'y': y[sel], 'band': bands[sel]}
+        if has_err:
+            data['yerr'] = yerr[sel]
+        renderers.append(fig.scatter(
+            'x', 'y', source=bpl.ColumnDataSource(data), marker='circle', size=size, color=color,
+            fill_alpha=0.0 if flagged else 0.8, line_width=1.5, legend_label=label,
+        ))
+        if has_err:
+            plot_errorbars(fig, x[sel], y[sel], yerr[sel], line_width=1, color=color, legend_label=label)
+    if x_label is not None and renderers:
+        tooltips = [('band', '@band'), (x_label, '@x'), (y_label, '@y ± @yerr' if has_err else '@y')]
+        fig.add_tools(themed_field_hover_tool(renderers=renderers, tooltips=tooltips, theme=plot_theme))
+
+
 def _plotted_items(group):
     """Drawn datasets of a DATA/MODEL group, the total model first (h5py sorts by name)."""
     items = [
@@ -133,6 +191,9 @@ def _resolve_model_group(hdf, fit_id=None):
                 return hdf['FITS'][fid]['MODEL']
     if 'MODEL' in hdf:
         return hdf['MODEL']
+    # ISIS SED layout: the model curve is master/sed (see sed_hdf5.ISIS_MODEL_ATTRS).
+    if 'master' in hdf and 'sed' in hdf['master']:
+        return hdf['master']
     return None
 
 
@@ -156,10 +217,16 @@ def plot_generic(datafile, *, theme=None, category=None, fit_id=None):
         y_axis_type=yscale,
     )
     plot_theme = resolve_bokeh_theme(theme)
+    source_colors: dict[str, str] = {}
 
     def plot(data, mode="DATA"):
         # Other datatypes (e.g. "auxiliary" light fractions) are stored, not drawn.
         for i, (name, dataset) in enumerate(_plotted_items(data)):
+            if mode == "DATA" and _is_photometry(dataset):
+                _plot_photometry_by_source(
+                    fig, name, dataset, colors=source_colors, plot_theme=plot_theme, size=6,
+                )
+                continue
             color, line_dash = _series_style(name, i, mode, plot_theme)
             xpar = get_attr(dataset, "xpar", "x")
             ypar = get_attr(dataset, "ypar", "y")
@@ -245,12 +312,19 @@ def plot_generic_large(datafile, *, theme=None, category=None, fit_id=None):
         y_axis_type=yscale,
     )
     plot_theme = resolve_bokeh_theme(theme)
+    source_colors: dict[str, str] = {}
 
     # -- plot the data
     if "DATA" in hdf:
         data = hdf["DATA"]
 
         for i, (name, dataset) in enumerate(_plotted_items(data)):
+            if _is_photometry(dataset):
+                _plot_photometry_by_source(
+                    fig, name, dataset, colors=source_colors, plot_theme=plot_theme,
+                    x_label=x_label, y_label=y_label,
+                )
+                continue
             color, line_dash = _series_style(name, i, 'DATA', plot_theme)
             xpar = get_attr(dataset, "xpar", "x")
             ypar = get_attr(dataset, "ypar", "y")

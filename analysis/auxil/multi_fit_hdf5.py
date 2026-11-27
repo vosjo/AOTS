@@ -160,7 +160,14 @@ def get_fit_parameters_dict(data: dict, fit_id: str | None = None, *, category: 
 def has_fits(data: dict, *, category: str | None = None) -> bool:
     if is_multi_fit_v2(data, category):
         return bool(data.get('FITS'))
-    return bool(data.get('PARAMETERS'))
+    if data.get('PARAMETERS'):
+        return True
+    # ISIS SED layout: a fit result (results/<method>/CI) or a model curve (master/sed).
+    results = data.get('results')
+    if isinstance(results, dict) and any(isinstance(results.get(m), dict) for m in ('iminimize', 'igrid_search')):
+        return True
+    master = data.get('master')
+    return isinstance(master, dict) and 'sed' in master
 
 
 def _write_parameters_group(parent: h5py.Group, parameters: dict[str, tuple]) -> None:

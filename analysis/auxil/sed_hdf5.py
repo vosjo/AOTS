@@ -10,6 +10,9 @@ SED_XUNIT = 'Angstrom'
 SED_YLABEL = 'Flux density F_lambda'
 SED_YUNIT = 'erg/s/cm2/AA'
 
+# Plot attributes of the ISIS model curve master/sed (wavelength, flux).
+ISIS_MODEL_ATTRS = {'datatype': 'continuous', 'xpar': 'wavelength', 'ypar': 'flux', 'label': 'Model'}
+
 _BARE_YLABELS = frozenset({'flux', 'flam', 'flambda', 'f_lambda', 'f'})
 _GENERIC_SED_TYPES = frozenset({'sedfit', 'sed', 'sed_fit'})
 
@@ -60,6 +63,21 @@ def apply_sed_axis_attrs(
         grp.attrs['yscale'] = 'log'
 
 
+def apply_isis_model_attrs(master: h5py.Group) -> bool:
+    """Mark master/sed as a plotted model curve. Returns True when attributes were added."""
+    sed = master.get('sed')
+    if not isinstance(sed, h5py.Dataset) or not sed.dtype.names:
+        return False
+    if not {'wavelength', 'flux'} <= set(sed.dtype.names):
+        return False
+    modified = False
+    for key, value in ISIS_MODEL_ATTRS.items():
+        if key not in sed.attrs:
+            sed.attrs[key] = value
+            modified = True
+    return modified
+
+
 def ensure_sedfit_axis_metadata(path: str) -> bool:
     """
     Patch an on-disk SED HDF5 file with axis units when missing.
@@ -76,6 +94,7 @@ def ensure_sedfit_axis_metadata(path: str) -> bool:
             groups.extend(hdf[name] for name in ('DATA', 'MODEL') if name in hdf)
         if 'master' in hdf:
             groups.append(hdf['master'])
+            modified |= apply_isis_model_attrs(hdf['master'])
 
         for grp in groups:
             if not _needs_group_axis_patch(grp):

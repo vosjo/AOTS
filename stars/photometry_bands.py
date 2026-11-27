@@ -164,6 +164,8 @@ _BANDS: tuple[PhotometryBand, ...] = (
         csv_mag='APImag', csv_err='APImagerr',
         vizier_catalog='II/336/apass9', vizier_column="i'mag", vizier_err_column="e_i'mag",
     ),
+    # Johnson V as delivered by ASTRA/ISIS SED photometry; not fetched from VizieR.
+    _band('JOHNSON.V', 'JOHNSON', 5448, 3.631e-09, vizier_fetch=False, legacy=True),   # Bessell et al. 1998
     _band(
         'SDSS.U', 'SDSS', 3478, 3.493e-9,
         csv_mag='SDSSUmag', csv_err='SDSSUmagerr',
@@ -249,6 +251,7 @@ SURVEY_PLOT_COLORS: dict[str, str] = {
     'GALEX': 'powderblue',
     'PANSTAR': 'green',
     'SKYMAP': 'red',
+    'JOHNSON': 'purple',
 }
 
 # Backward-compatible flat lists aligned with PASSBANDS order.

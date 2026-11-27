@@ -73,6 +73,10 @@ Multiple ASTRA fits for the same spectrum, light curve, or star are merged into 
 
 **SED models:** besides E(B−V), distance and the component parameters, AOTS keeps E(B−V) from the SFD map (`ebvSFD` → `ebv_sfd`) and the angular diameter (`logTheta` → `logtheta`). The component metallicity `z` of ISIS/ASTRA SED fits is [M/H] as well and becomes `mh` (this also applies to ISIS SED files uploaded directly). ASTRA's component status (`teff_st`, `logg_st`, `xi_st`, `z_st`, `he_st`: 0 fitted, 1 prescribed, 2 fixed) is kept: prescribed and fixed values are listed in the CI group attribute `fixed_params` and imported as fixed parameters (see below), so e.g. a T_eff prescribed from spectroscopy does not count twice in the consensus.
 
+**SED photometry:** since package format 1.1 ASTRA ships the star's measured SED photometry as `photometry.sedPoints` (system, passband, magnitude, flux `f` in erg/s/cm²/Å, `l`, ISIS `flag`, …); each SED model may also carry its own `observed` points with residuals.
+- *SED fit:* the observed points of the model (else `sedPoints`) go to `DATA/Obs` of the SED file, points with an ISIS flag ≠ 0 (e.g. 8 for photometry of a close neighbour) to `DATA/Obs_flagged`; the plot shows them with the model curve, one legend entry per photometry source (Gaia, 2MASS, …; flagged points hollow). An ISIS SED file counts as a model fit (`fit`) like other fit files. ISIS SED files keep their layout: the plot now also draws `master/sed` as the model (`python manage.py enrich_sedfit_axis_metadata` adds the needed attributes to existing files).
+- *Star photometry:* `sedPoints` become photometry bands with AOTS ids (`2MASS.H`, `GAIA3.BP`, `PANSTAR.G`, `JOHNSON.V`, …) so the star's SED plot finds their zero points; bands the star already has (Gaia from the catalog, re-imports) are kept, ISIS `box` magnitudes are left out. Export returns `sedPoints` from the original.
+
 **Spectrum origin:** the spectrum page shows where ASTRA got a spectrum from (archive `origin`, `originId`, archive co-add, file, instrument mode and the flat values of `originMeta`), read from the stored original.
 
 ## Round trip: originals

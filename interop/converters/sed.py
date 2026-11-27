@@ -8,7 +8,7 @@ import tempfile
 import h5py
 import numpy as np
 
-from analysis.auxil.sed_hdf5 import apply_sed_axis_attrs
+from analysis.auxil.sed_hdf5 import apply_isis_model_attrs, apply_sed_axis_attrs
 from interop.astra_errors import read_astra_param_errors
 from interop.blob_pool import BlobReader
 
@@ -85,6 +85,85 @@ def _write_component_ci(ci_grp, component: dict) -> None:
             _write_ci_scalar(ci_grp, f'{ci_key(ci_base)}_med', med_value, med_l, med_u)
 
 
+# ASTRA/ISIS photometric system -> AOTS survey prefix (stars.photometry_bands).
+_ASTRA_SYSTEMS = {
+    '2MASS': '2MASS', 'GAIA': 'GAIA3', 'PS1': 'PANSTAR', 'PANSTARRS': 'PANSTAR', 'SDSS': 'SDSS',
+    'GALEX': 'GALEX', 'WISE': 'WISE', 'APASS': 'APASS', 'SKYMAPPER': 'SKYMAP', 'JOHNSON': 'JOHNSON',
+}
+_ASTRA_PASSBANDS = {'GBP': 'BP', 'GRP': 'RP', 'KS': 'K'}
+
+
+def astra_band_id(system: str, passband: str, vizier: str = '') -> str:
+    """
+    AOTS band id ("2MASS.H", "GAIA3.BP", ...) of an ASTRA SED photometry point.
+    Systems AOTS does not know keep their own name ("HIPPARCOS.HP"); the star's
+    SED plot leaves out bands without a zero point.
+    """
+    system_key = (system or '').strip().upper()
+    band = (passband or '').strip().upper()
+    survey = _ASTRA_SYSTEMS.get(system_key, system_key)
+    if survey == 'GAIA3' and (vizier or '').startswith('I/345'):
+        survey = 'GAIA2'
+    band = _ASTRA_PASSBANDS.get(band, band)
+    return f'{survey}.{band}' if survey else band
+
+
+# DATA datasets of the observed photometry (generic AOTS SED layout, read back
+# by interop.sed_export._observed_from_data).
+OBSERVED_DATASET = 'Obs'
+OBSERVED_FLAGGED_DATASET = 'Obs_flagged'
+
+
+def _observed_rows(points: list[dict]) -> list[tuple[float, float, float, str]]:
+    """(wavelength Å, flux erg/s/cm²/Å, flux error, band) of measured SED points."""
+    rows = []
+    for point in points:
+        if not isinstance(point, dict):
+            continue
+        wl = float(point.get('l') or 0)
+        flux = float(point.get('f') or 0)
+        if wl <= 0 or flux <= 0:
+            continue
+        fmin, fmax = float(point.get('fmin') or 0), float(point.get('fmax') or 0)
+        err = (fmax - fmin) / 2 if fmax > fmin > 0 else 0.0
+        band = f"{point.get('system') or ''} {point.get('passband') or ''}".strip()
+        rows.append((wl, flux, err, band))
+    return rows
+
+
+def _write_observed(hdf, points: list[dict]) -> None:
+    """
+    Measured photometry as discrete DATA series, so the SED plot shows it.
+
+    ISIS photometry flags other than 0 (ASTRA passes them on unchanged; e.g. 8
+    for photometry of a close neighbour) go to a separate series.
+    """
+    groups = {
+        OBSERVED_DATASET: [p for p in points if isinstance(p, dict) and not p.get('flag')],
+        OBSERVED_FLAGGED_DATASET: [p for p in points if isinstance(p, dict) and p.get('flag')],
+    }
+    labels = {OBSERVED_DATASET: 'Observed', OBSERVED_FLAGGED_DATASET: 'Observed (flagged)'}
+    dtype = np.dtype([('wave', 'f8'), ('flux', 'f8'), ('flux_err', 'f8'), ('photband', 'S40')])
+    data_grp = None
+    for name, group_points in groups.items():
+        rows = _observed_rows(group_points)
+        if not rows:
+            continue
+        if data_grp is None:
+            data_grp = hdf.create_group('DATA')
+            apply_sed_axis_attrs(data_grp)
+        table = np.array(
+            [(wl, flux, err, band.encode('utf-8')[:40]) for wl, flux, err, band in rows], dtype=dtype,
+        )
+        ds = data_grp.create_dataset(name, data=table)
+        ds.attrs['datatype'] = 'discrete'
+        ds.attrs['xpar'] = 'wave'
+        ds.attrs['ypar'] = 'flux'
+        ds.attrs['label'] = labels[name]
+        if name == OBSERVED_FLAGGED_DATASET:
+            ds.attrs['flagged'] = True
+
+
 def build_sed_hdf5(
     sed_model: dict,
     reader: BlobReader,
@@ -93,7 +172,12 @@ def build_sed_hdf5(
     ra: float,
     dec: float,
     output_path: str | None = None,
+    sed_points: list[dict] | None = None,
 ) -> str:
+    """
+    ``sed_points`` is the star's measured SED photometry (package v1.1
+    ``photometry.sedPoints``), used when the model has no ``observed`` points.
+    """
     if output_path is None:
         fd, output_path = tempfile.mkstemp(suffix='.h5')
         os.close(fd)
@@ -154,6 +238,8 @@ def build_sed_hdf5(
                 _, err_l, err_u = read_astra_param_errors(sed_model, 'ebvSFErr')
                 _write_ci_scalar(ci, 'ebv', value, err_l, err_u)
 
+        _write_observed(hdf, sed_model.get('observed') or sed_points or [])
+
         if len(model_wl) and len(model_flux):
             master = hdf.create_group('master')
             apply_sed_axis_attrs(master)
@@ -163,5 +249,6 @@ def build_sed_hdf5(
                 'sed',
                 data=np.array(list(zip(model_wl[:n], model_flux[:n])), dtype=dtype),
             )
+            apply_isis_model_attrs(master)
 
     return output_path

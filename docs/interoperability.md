@@ -79,6 +79,14 @@ Multiple ASTRA fits for the same spectrum, light curve, or star are merged into 
 
 **Spectrum origin:** the spectrum page shows where ASTRA got a spectrum from (archive `origin`, `originId`, archive co-add, file, instrument mode and the flat values of `originMeta`), read from the stored original.
 
+## Display of ASTRA fit context
+
+- **Spectral fit plot:** each imported fit stores, besides `model` (and the components), `continuum` (`b_splines`), `telluric` (`b_telluric` × continuum, as ASTRA draws it) and `fit_mask` (datatype `mask` from `b_ignore`: 1 = used, 0 = ignored) in `FITS/<id>/MODEL`. The detail plot shades the ignored runs („Ignored in fit“); continuum and telluric transmission are listed in the legend and shown on click. The small plot shows only data, model and mask. Model series are stored gzip-compressed (with shuffle).
+- **Fit selector:** spectral fits are labelled from ASTRA's metadata, e.g. „GAEL · 2 comp. · χ² 244 079 · 2026-09-03 · best · flagged as bad“. ASTRA's `isFlagged` („Flagged as bad“: the fit's RVs are not used) is kept as fit attribute `isFlagged` / `AnalysisFit.is_flagged` and shown in the label. As in ASTRA, „best“ means adopted: the best fit gives the analysis parameters and is shown by default even when flagged; without a best fit the first unflagged one is shown; the full model grid (`modelId`) is the fit's `method` (tooltip) and ASTRA's date its `created`.
+- **Spectrum plot:** a tabulated error column (`ERR`, `ERROR`, `FLUX_ERR`, …, or SDSS `ivar`) is drawn as a ±1σ band that follows rebinning (÷√n) and normalization; echelle spectra with orders have none yet.
+- **RV plots:** points ASTRA measured on an imported spectrum (`spectrumId` in the RV original) get a ring; hovering names the spectrum, a click opens it. Works for data imported before as well (read from the stored original).
+- **Light curves:** ASTRA's user flags (`b_uflag`) become the FITS column `USER_FLAG`; flagged points are drawn hollow as a separate series and left out of the median normalization and the phase binning. ASTRA's quality flag and magnitudes are not shown yet (the packages so far carry none).
+
 ## Round trip: originals
 
 Import keeps each ASTRA object as an `InteropOriginal` (per project): star, photometry container, spectrum, spectral fit, RV curve (points keyed by BJD and component, fits by id), light curve (per source), light-curve fit and SED model. Binary arrays AOTS does not use (error spectra, telluric transmission, masks, flags, magnitudes, …) are stored in an npz file next to it (`interop/originals.py`).

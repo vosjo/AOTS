@@ -235,6 +235,8 @@ def extract_contributor_fit(upload_path: str, *, external_id: str = '') -> dict[
             'external_id': external_id or fits[0].get('external_id') or '',
             'uploaded_by_user_id': fits[0].get('uploaded_by_user_id'),
             'uploaded_by_username': fits[0].get('uploaded_by_username') or '',
+            'created': fits[0].get('created') or '',
+            'flagged': bool(fits[0].get('flagged')),
         }
         if isinstance(fit_group, dict):
             params = fit_group.get('PARAMETERS')

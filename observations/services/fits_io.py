@@ -4,6 +4,7 @@ FITS / file I/O for observations (extracted from model methods).
 
 from collections import OrderedDict
 
+import numpy as np
 from astropy.io import fits
 
 from observations.auxil import fileio
@@ -32,6 +33,54 @@ def read_fits_header(file_field, hdu=0):
 
 def read_specfile_spectrum(specfile):
     return fileio.read_spectrum(specfile.specfile.path, return_header=True)
+
+
+# Error columns of tabulated spectra (ASTRA import, ESO phase 3, generic tables).
+_ERROR_COLUMNS = ('ERR', 'ERROR', 'FLUX_ERR', 'ERR_FLUX', 'FLUX_ERROR', 'SIGMA')
+
+
+def read_specfile_errors(specfile, n: int):
+    """
+    1-sigma flux errors of a tabulated spectrum, or None. Accepted only with
+    ``n`` values (the flux read by read_specfile_spectrum); SDSS-style inverse
+    variance (IVAR) is converted.
+    """
+    try:
+        with fits.open(specfile.specfile.path) as hdul:
+            for hdu in hdul[1:]:
+                if not isinstance(hdu, fits.BinTableHDU) or hdu.data is None:
+                    continue
+                names = {name.upper(): name for name in hdu.columns.names}
+                column = next((names[key] for key in _ERROR_COLUMNS if key in names), None)
+                if column is not None:
+                    errors = np.asarray(hdu.data[column], dtype=float).ravel()
+                elif 'IVAR' in names:
+                    ivar = np.asarray(hdu.data[names['IVAR']], dtype=float).ravel()
+                    with np.errstate(divide='ignore', invalid='ignore'):
+                        errors = np.where(ivar > 0, 1.0 / np.sqrt(ivar), np.nan)
+                else:
+                    continue
+                if errors.size == n:
+                    return errors
+    except Exception:
+        return None
+    return None
+
+
+def read_lightcurve_flags(lightcurve, n: int):
+    """Boolean mask of user-flagged points (USER_FLAG column), or None."""
+    try:
+        with fits.open(lightcurve.lcfile.path) as hdul:
+            for hdu in hdul[1:]:
+                if not isinstance(hdu, fits.BinTableHDU) or hdu.data is None:
+                    continue
+                names = {name.upper(): name for name in hdu.columns.names}
+                if 'USER_FLAG' in names:
+                    flags = np.asarray(hdu.data[names['USER_FLAG']]).ravel() != 0
+                    return flags if flags.size == n and flags.any() else None
+    except Exception:
+        return None
+    return None
 
 
 def read_specfile_header(specfile, hdu=0):

@@ -74,6 +74,12 @@ See [docs/architecture.md](docs/architecture.md) for domain models, service laye
 
 - [ ] Aladin-lite overlay mode for contextual DSS view around selected star (complement to all-sky Bokeh map)
 
+## ASTRA interop
+
+**Later:**
+
+- [ ] Light curves: show magnitudes (`b_mag`/`b_merr`) as an alternative to flux where ASTRA has them (e.g. ATLAS of other stars; the gam02 And package has none), and ASTRA's quality flag (`b_qual`) besides the user flag (`USER_FLAG`, done)
+
 ## Other
 
 See [docs/api_list_contract.md](docs/api_list_contract.md) for REST list API fields.

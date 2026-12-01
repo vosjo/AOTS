@@ -274,6 +274,7 @@ class AnalysisDetailSerializer(AnalysisListSerializer):
             'label': fit.label,
             'method': fit.method,
             'is_best_fit': fit.is_best_fit,
+            'is_flagged': fit.is_flagged,
             'external_id': fit.external_id,
             'uploaded_by': uploaded_by,
             'uploaded_on': fit.created.isoformat() if fit.created else '',

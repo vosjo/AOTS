@@ -35,6 +35,7 @@ def sync_fits_from_hdf5(analysis) -> list[AnalysisFit]:
                 'label': meta.get('label') or fit_id,
                 'method': meta.get('method') or '',
                 'is_best_fit': bool(meta.get('is_best_fit')),
+                'is_flagged': bool(meta.get('flagged')),
                 'external_id': meta.get('external_id') or '',
             },
         )

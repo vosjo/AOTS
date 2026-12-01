@@ -67,6 +67,8 @@ interface FitOption {
   id: string
   label: string
   is_best_fit: boolean
+  /** Flagged as bad (ASTRA: its RVs are not used); shown as a note. */
+  is_flagged?: boolean
   method: string
   external_id?: string
   uploaded_by?: { pk: number; username: string } | null
@@ -198,6 +200,15 @@ const { data: plots } = useQuery({
   },
 })
 
+/** The best (adopted) fit, also when flagged as bad; else the first unflagged one. */
+function defaultFit<T extends { is_best_fit: boolean; is_flagged?: boolean }>(fits: T[]): T {
+  return fits.find((f) => f.is_best_fit) ?? fits.find((f) => !f.is_flagged) ?? fits[0]
+}
+
+function flaggedNote(fit: { label: string; is_flagged?: boolean }): string {
+  return fit.is_flagged && !fit.label.includes('flagged') ? ' · flagged as bad' : ''
+}
+
 watch(
   () => route.query.fit_id,
   (fitId) => {
@@ -214,9 +225,8 @@ watch(
       selectedRvFitId.value = ''
       return
     }
-    const best = fits.find((f) => f.is_best_fit) ?? fits[0]
     if (!selectedFitId.value || !fits.some((f) => f.id === selectedFitId.value)) {
-      selectedFitId.value = best.id
+      selectedFitId.value = defaultFit(fits).id
     }
     selectedRvFitId.value = selectedFitId.value
   },
@@ -706,13 +716,15 @@ async function onFitFileSelected(event: Event) {
                 id="fit-select"
                 v-model="selectedFitId"
                 class="aots-input text-sm min-w-0 max-w-full sm:max-w-[22rem]"
+                :title="selectedFit?.method || undefined"
               >
                 <option
                   v-for="fit in displayFits"
                   :key="fit.id"
                   :value="fit.id"
+                  :title="fit.method || undefined"
                 >
-                  {{ fit.is_best_fit ? '★ ' : '' }}{{ fit.label }}
+                  {{ fit.is_best_fit ? '★ ' : '' }}{{ fit.label }}{{ flaggedNote(fit) }}
                   <template v-if="fit.uploaded_by?.username">
                     — {{ fit.uploaded_by.username }}
                   </template>
@@ -722,7 +734,8 @@ async function onFitFileSelected(event: Event) {
             <span
               v-else-if="selectedFit"
               class="text-aots-muted truncate"
-            >{{ selectedFit.label }}</span>
+              :title="selectedFit.method || undefined"
+            >{{ selectedFit.label }}{{ flaggedNote(selectedFit) }}</span>
 
             <AppButton
               v-if="analysis.can_set_best_fit && selectedFit && !selectedFit.is_best_fit"

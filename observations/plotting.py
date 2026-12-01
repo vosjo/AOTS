@@ -19,6 +19,7 @@ from dash.bokeh_theme import (
     themed_field_hover_tool,
 )
 from observations.auxil import tools as spectools
+from observations.services import fits_io
 from stars.models import Star
 from stars.photometry_bands import SURVEY_PLOT_COLORS
 from stars.photometry_bands import ZEROPOINTS as zeropoints
@@ -156,6 +157,16 @@ def plot_spectrum(spectrum_id, rebin=1, normalize=True, porder=3, project=None, 
         #   Extract data
         wave, flux, header = specfile.get_spectrum()
 
+        #   Relative 1-sigma errors (simple 1-D spectra): unchanged by the
+        #   barycentric shift and the normalization, so they follow the flux.
+        rel_err = None
+        if len(wave) and not isinstance(wave[0], np.ndarray):
+            errors = fits_io.read_specfile_errors(specfile, len(flux))
+            if errors is not None:
+                flux_arr = np.asarray(flux, dtype=float)
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    rel_err = np.where(flux_arr != 0, np.abs(errors / flux_arr), np.nan)
+
         #   Barycentric correction
         if not spectrum.barycor_bool:
             #   Set value for barycenter correction
@@ -168,6 +179,14 @@ def plot_spectrum(spectrum_id, rebin=1, normalize=True, porder=3, project=None, 
             #   Restrict wavelength range
             sel = np.where(wave > 3860)
             wave, flux = wave[sel], flux[sel]
+            if rel_err is not None:
+                rel_err = rel_err[sel]
+
+        #   Errors of averaged bins shrink by sqrt(n) (independent pixels)
+        if rel_err is not None:
+            rel_wave, rel_err = spectools.rebin_spectrum(wave, rel_err, binsize=rebin, mean=True)
+            rel_err = np.asarray(rel_err, dtype=float) / np.sqrt(max(int(rebin or 1), 1))
+            rel_wave = np.asarray(rel_wave, dtype=float)
 
         #   Rebin spectrum
         #   If the spectrum is already normalized, set 'mean' to True to keep
@@ -285,8 +304,20 @@ def plot_spectrum(spectrum_id, rebin=1, normalize=True, porder=3, project=None, 
             y_range=[minf, maxf],
         )
 
+        #   Error band (±1 sigma) below the spectrum, toggled in the legend
+        if rel_err is not None and len(rel_wave) > 1:
+            band = np.interp(wave, rel_wave, rel_err, left=np.nan, right=np.nan)
+            band = np.where(np.isfinite(band), band, 0.0)
+            fig.varea(
+                x=wave, y1=flux * (1 - band), y2=flux * (1 + band),
+                fill_color=plot_theme.marker_fill, fill_alpha=0.25, legend_label='±1σ error',
+            )
+
         #   Plot spectrum
-        fig.line(wave, flux, line_width=1, color=plot_theme.marker_fill)
+        fig.line(
+            wave, flux, line_width=1, color=plot_theme.marker_fill,
+            **({'legend_label': 'Spectrum'} if rel_err is not None else {}),
+        )
 
         #   Annotate He and H lines
         #   Define lines:
@@ -344,6 +375,12 @@ def plot_spectrum(spectrum_id, rebin=1, normalize=True, porder=3, project=None, 
                 fig.add_layout(lab)
         #   Render annotations
         fig.renderers.extend(Annot)
+
+        if fig.legend:
+            from analysis.auxil.plot_analyses import enable_legend_toggle
+
+            fig.legend.location = 'bottom_right'
+            enable_legend_toggle(fig, plot_theme)
 
         #   Set figure labels
         fig.toolbar.logo = None
@@ -416,6 +453,11 @@ def _draw_lc(fig, x, y, *, style, color, legend=None):
         fig.line(x, y, line_width=1, color=color, **kwargs)
 
 
+def _draw_lc_flagged(fig, x, y, *, color, legend):
+    """User-flagged points (excluded from fits in ASTRA): hollow, never joined."""
+    fig.scatter(x, y, size=4, color=color, fill_alpha=0.0, line_alpha=0.6, legend_label=legend)
+
+
 def _lc_label(lightcurve):
     instrument, passband = lightcurve.instrument or '', lightcurve.passband or ''
     if passband in ('', 'UK') or passband in instrument:
@@ -455,20 +497,27 @@ def plot_lightcurve(lightcurve_id, period=None, binsize=0.01, project=None, *, t
         time, flux, _header = lc.get_lightcurve()
         time = np.asarray(time, dtype=float)
         flux = np.asarray(flux, dtype=float)
+        flagged = fits_io.read_lightcurve_flags(lc, flux.size)
+        if flagged is None:
+            flagged = np.zeros(flux.size, dtype=bool)
         if combined:
             time = native_time_to_bjd(
                 time, telescope=lc.telescope or '', instrument=lc.instrument or '',
                 fits_path=lc.lcfile.path,
             ) - TESS_BTJD_ORIGIN
-            median = np.nanmedian(flux)
+            median = np.nanmedian(flux[~flagged]) if (~flagged).any() else np.nanmedian(flux)
             if np.isfinite(median) and median != 0:
                 flux = flux / median
         color = LC_COLORS[i % len(LC_COLORS)] if combined else plot_theme.marker_fill
-        series.append((time, flux, color, _lc_label(lc) if combined else None))
+        legend = _lc_label(lc) if combined else ('Light curve' if flagged.any() else None)
+        series.append((time, flux, color, legend, flagged))
 
     fig1 = bpl.figure(width=1600, height=400, sizing_mode='scale_width')
-    for time, flux, color, legend in series:
-        _draw_lc(fig1, time, flux, style=_lc_style(style, time.size), color=color, legend=legend)
+    for time, flux, color, legend, flagged in series:
+        used = ~flagged
+        _draw_lc(fig1, time[used], flux[used], style=_lc_style(style, int(used.sum())), color=color, legend=legend)
+        if flagged.any():
+            _draw_lc_flagged(fig1, time[flagged], flux[flagged], color=color, legend=f'{legend} flagged')
 
     fig1.toolbar.logo = None
     fig1.yaxis.axis_label = 'Relative flux (÷ median)' if combined else 'Flux'
@@ -483,11 +532,12 @@ def plot_lightcurve(lightcurve_id, period=None, binsize=0.01, project=None, *, t
     phase_period = period
 
     if phase_period is not None:
-        for time, flux, color, legend in series:
+        for time, flux_all, color, legend, flagged in series:
+            used = ~flagged
             # calculate phase and sort on phase
-            phase = time % phase_period / phase_period
+            phase = time[used] % phase_period / phase_period
             inds = phase.argsort()
-            phase, flux = phase[inds], flux[inds]
+            phase, flux = phase[inds], flux_all[used][inds]
 
             # rebin the phase light curve
             phase, flux = spectools.rebin_phased_lightcurve(phase, flux, binsize=binsize)
@@ -496,10 +546,16 @@ def plot_lightcurve(lightcurve_id, period=None, binsize=0.01, project=None, *, t
             flux = np.hstack([flux, flux])
 
             # Same style as the time plot: decided by the measurements, not the bins.
-            _draw_lc(fig2, phase, flux, style=_lc_style(style, time.size), color=color, legend=legend)
+            _draw_lc(fig2, phase, flux, style=_lc_style(style, int(used.sum())), color=color, legend=legend)
+            if flagged.any():
+                flagged_phase = time[flagged] % phase_period / phase_period
+                _draw_lc_flagged(
+                    fig2, np.hstack([flagged_phase, flagged_phase + 1]),
+                    np.hstack([flux_all[flagged], flux_all[flagged]]), color=color, legend=f'{legend} flagged',
+                )
 
     else:
-        all_flux = np.concatenate([flux for _t, flux, _c, _l in series]) if series else np.array([])
+        all_flux = np.concatenate([flux for _t, flux, _c, _l, _f in series]) if series else np.array([])
         if all_flux.size:
             flux_min = float(np.nanmin(all_flux))
             flux_max = float(np.nanmax(all_flux))

@@ -42,6 +42,7 @@ CATEGORY_HDF5_TYPE: dict[str, str] = {
 
 _FIT_ATTR_KEYS = (
     'isBestFit',
+    'isFlagged',
     'method',
     'label',
     'created',
@@ -122,6 +123,8 @@ def list_fits(data: dict, *, category: str | None = None) -> list[dict[str, Any]
             'uploaded_by_user_id': uploaded_by,
             'uploaded_by_username': _decode_attr(attrs.get('uploaded_by_username')) or '',
             'created': _decode_attr(attrs.get('created')) or '',
+            # Flagged as bad (ASTRA: its RVs are not used); a best fit stays adopted.
+            'flagged': bool(attrs.get('isFlagged', False)),
         })
     if result and not any(f['is_best_fit'] for f in result):
         result[0]['is_best_fit'] = True
@@ -213,7 +216,9 @@ def _write_model_group(
         err_arr = err if err is not None else np.zeros_like(np.asarray(x, dtype=float))
         dtype = np.dtype([(xlabel, 'f8'), (ylabel, 'f8'), (f'{ylabel}_err', 'f8')])
         arr = np.array(list(zip(x, y, err_arr, strict=False)), dtype=dtype)
-        ds = grp.create_dataset(name, data=arr)
+        # Spectral fits carry several series of ~10^5 pixels; gzip is transparent to readers.
+        compression = {'compression': 'gzip', 'compression_opts': 4, 'shuffle': True} if len(arr) > 1000 else {}
+        ds = grp.create_dataset(name, data=arr, **compression)
         ds.attrs['datatype'] = datatype
         ds.attrs['xpar'] = xlabel
         ds.attrs['ypar'] = ylabel
@@ -282,6 +287,8 @@ def _apply_fit_group_attrs(
     uploaded_by_username: str = '',
 ) -> None:
     grp.attrs['isBestFit'] = bool(fit.get('is_best_fit'))
+    if fit.get('flagged'):
+        grp.attrs['isFlagged'] = True
     grp.attrs['label'] = fit.get('label') or grp.name.split('/')[-1]
     grp.attrs['method'] = fit.get('method') or ''
     if fit.get('external_id'):

@@ -27,6 +27,9 @@ class AnalysisFit(models.Model):
     label = models.CharField(max_length=255, default='')
     method = models.CharField(max_length=255, blank=True, default='')
     is_best_fit = models.BooleanField(default=False)
+    # Flagged as bad (ASTRA isFlagged: its RVs are not used). A best fit stays
+    # adopted (parameters, default display) even when flagged.
+    is_flagged = models.BooleanField(default=False)
     external_id = models.CharField(max_length=128, blank=True, default='')
     created = models.DateTimeField(auto_now_add=True)
 

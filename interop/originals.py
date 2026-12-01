@@ -200,3 +200,39 @@ def spectrum_provenance(spectrum) -> dict | None:
         if isinstance(value, (str, int, float, bool)) and value != ''
     ]
     return info
+
+
+def rv_point_spectra(analysis) -> dict[str, int]:
+    """
+    RV points ASTRA measured on an imported spectrum: rv_point_key -> AOTS
+    spectrum pk (spectra deleted since are left out). Read from the RV original.
+    """
+    from django.contrib.contenttypes.models import ContentType
+
+    from interop.models import InteropRecord
+    from observations.models import Spectrum
+
+    rv_id = InteropRecord.objects.filter(
+        source=InteropRecord.SOURCE_ASTRA,
+        content_type=ContentType.objects.get_for_model(analysis),
+        object_id=analysis.pk,
+    ).values_list('external_id', flat=True).first()
+    original = load_original(analysis.project, InteropOriginal.KIND_RV, rv_id)
+    if original is None:
+        return {}
+    by_key = {
+        key: point['spectrumId']
+        for key, point in (original.payload.get('points') or {}).items()
+        if isinstance(point, dict) and point.get('spectrumId')
+    }
+    if not by_key:
+        return {}
+    spectrum_pks = dict(InteropRecord.objects.filter(
+        source=InteropRecord.SOURCE_ASTRA,
+        content_type=ContentType.objects.get_for_model(Spectrum),
+        external_id__in=set(by_key.values()),
+    ).values_list('external_id', 'object_id'))
+    existing = set(Spectrum.objects.filter(
+        project=analysis.project, pk__in=spectrum_pks.values(),
+    ).values_list('pk', flat=True))
+    return {key: spectrum_pks[sid] for key, sid in by_key.items() if spectrum_pks.get(sid) in existing}

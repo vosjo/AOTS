@@ -34,6 +34,13 @@ SURFACE_RATIO_PARAM = 'surface_ratio'
 COMPONENT_MODEL_NAMES = ('component_1', 'component_2')
 LIGHT_FRACTION_MODEL_NAME = 'light_fraction_1'
 
+# Fit context drawn with the model (ASTRA SpectraPanel, "Flux" mode): the
+# continuum, the telluric transmission riding on it, and the pixel mask
+# (datatype "mask", 1 = used in the fit, 0 = ignored).
+CONTINUUM_MODEL_NAME = 'continuum'
+TELLURIC_MODEL_NAME = 'telluric'
+FIT_MASK_MODEL_NAME = 'fit_mask'
+
 
 def _astra_param(fit: dict, value_key: str, err_key: str, unit: str):
     value = finite_astra_value(fit.get(value_key))
@@ -71,6 +78,34 @@ def _spectral_parameters(fit: dict) -> dict[str, tuple]:
     return parameters
 
 
+def _fit_context_models(fit: dict, reader: BlobReader, model_wl: np.ndarray) -> dict:
+    n = len(model_wl)
+    if not n:
+        return {}
+    model: dict = {}
+    continuum = np.asarray(reader.get_doubles(fit.get('b_splines', -1)), dtype=float)
+    has_continuum = len(continuum) == n
+    if has_continuum:
+        model[CONTINUUM_MODEL_NAME] = {
+            'data': (model_wl, continuum, None), 'datatype': 'continuous', 'label': 'Continuum',
+        }
+    telluric = np.asarray(reader.get_doubles(fit.get('b_telluric', -1)), dtype=float)
+    if len(telluric) == n:
+        # A factor in [0, 1]; on the continuum it reads as absorption next to the model.
+        scale = np.where(continuum != 0, continuum, 1.0) if has_continuum else 1.0
+        model[TELLURIC_MODEL_NAME] = {
+            'data': (model_wl, telluric * scale, None), 'datatype': 'continuous',
+            'label': 'Telluric transmission',
+        }
+    used = np.frombuffer(reader.get_bytes(fit.get('b_ignore', -1)), dtype=np.uint8)
+    if len(used) == n and not used.all():
+        model[FIT_MASK_MODEL_NAME] = {
+            'data': (model_wl, (used > 0).astype(float), None), 'datatype': 'mask',
+            'label': 'Ignored in fit',
+        }
+    return model
+
+
 def _component_models(fit: dict, reader: BlobReader, model_wl: np.ndarray) -> dict:
     model: dict = {}
     if spectral_fit_component_count(fit) != 2 or not len(model_wl):
@@ -90,6 +125,31 @@ def _component_models(fit: dict, reader: BlobReader, model_wl: np.ndarray) -> di
                 'label': label,
             }
     return model
+
+
+def spectral_fit_label(fit: dict) -> str:
+    """
+    What tells ASTRA's fits of one spectrum apart in the fit selector:
+    backend, components, chi-squared, date, "best" and ASTRA's bad flag,
+    e.g. "GAEL · 2 comp. · χ² 244 079 · 2026-09-03 · best · flagged as bad".
+    """
+    if fit.get('label'):
+        return str(fit['label'])
+    model_id = str(fit.get('modelId') or fit.get('method') or '').strip()
+    parts = [model_id.split(' · ')[0] if model_id else 'Spectral fit']
+    parts.append(f'{spectral_fit_component_count(fit)} comp.')
+    chi2 = finite_astra_value(fit.get('chi2'))
+    if chi2:
+        parts.append(f'χ² {chi2:,.0f}'.replace(',', ' ') if chi2 >= 1000 else f'χ² {chi2:.3g}')
+    created = str(fit.get('created') or '')[:10]
+    if created:
+        parts.append(created)
+    if fit.get('isBestFit'):
+        parts.append('best')
+    # ASTRA's isFlagged: "Flagged as bad" (its RV points are excluded too).
+    if fit.get('isFlagged'):
+        parts.append('flagged as bad')
+    return ' · '.join(parts)
 
 
 def build_spectral_fit_hdf5(
@@ -135,15 +195,19 @@ def build_spectral_fit_hdf5(
     if len(model_wl) and len(model_flux):
         model['model'] = (model_wl, model_flux, None)
         model.update(_component_models(fit, reader, model_wl))
+        model.update(_fit_context_models(fit, reader, model_wl))
 
     parameters = _spectral_parameters(fit)
 
     fit_id = fit.get('id') or str(uuid.uuid4())
     fits = [{
         'id': fit_id,
-        'label': fit.get('label') or fit.get('method') or f'Spectral fit — {star_name}',
+        'label': spectral_fit_label(fit),
         'is_best_fit': bool(fit.get('isBestFit')),
-        'method': fit.get('method') or '',
+        # The model grid(s), e.g. "GAEL · synthe/processed + synthe/processed".
+        'method': fit.get('method') or fit.get('modelId') or '',
+        'created': fit.get('created') or '',
+        'flagged': bool(fit.get('isFlagged')),
         'external_id': fit_id,
         'parameters': parameters,
         'model': model,

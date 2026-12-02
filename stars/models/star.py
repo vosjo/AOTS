@@ -196,3 +196,30 @@ class Identifier(models.Model):
         if self.star_id:
             self.project = self.star.project
         super().save(*args, **kwargs)
+
+
+class StarReference(models.Model):
+    """A publication about a star, by its ADS bibcode (e.g. from SIMBAD via ASTRA)."""
+
+    star = models.ForeignKey(Star, on_delete=models.CASCADE, related_name='references')
+
+    # ADS bibcodes are 19 characters ("2024A&A...686A.164W").
+    bibcode = models.CharField(max_length=32)
+
+    # Where the reference came from, e.g. "ASTRA" (SIMBAD bibliography).
+    source = models.CharField(max_length=64, blank=True, default='')
+
+    class Meta:
+        ordering = ['pk']
+        constraints = [
+            models.UniqueConstraint(fields=['star', 'bibcode'], name='star_reference_unique_bibcode'),
+        ]
+
+    def __str__(self):
+        return f'{self.star.name}: {self.bibcode}'
+
+    @property
+    def ads_url(self) -> str:
+        from urllib.parse import quote
+
+        return f'https://ui.adsabs.harvard.edu/abs/{quote(self.bibcode, safe="")}/abstract'

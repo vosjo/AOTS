@@ -75,6 +75,33 @@ def _spectral_parameters(fit: dict) -> dict[str, tuple]:
         record = _astra_param(fit, 'surRatio', 'surRatioErr', '')
         if record is not None:
             parameters[SURFACE_RATIO_PARAM] = record
+    parameters.update(_abundance_parameters(fit, two_comp))
+    return parameters
+
+
+def _abundance_parameters(fit: dict, two_comp: bool) -> dict[str, tuple]:
+    """
+    Element abundances ``abund.c1``/``c2`` ({"FE": {"v", "e", "b", "f"}}) as
+    ``ab_<el>`` parameters (log n(X)/n_total). ``b`` is the grid limit the value
+    is pinned at (-1: lines not detected, an upper limit; +1 a lower limit),
+    ``f`` frozen (held fixed). Switched-off (>= 10) and unknown elements are left out.
+    """
+    from analysis.auxil.parameter_flags import flags_value
+    from analysis.models.elements import element_for_symbol, is_switched_off
+
+    abund = fit.get('abund') or {}
+    parameters: dict[str, tuple] = {}
+    for key, component in (('c1', 1), ('c2', 2)):
+        for symbol, entry in (abund.get(key) or {}).items():
+            element = element_for_symbol(symbol)
+            value = finite_astra_value((entry or {}).get('v'))
+            if element is None or value is None or is_switched_off(value):
+                continue
+            error = abs(finite_astra_value(entry.get('e')) or 0.0)
+            limit = int(entry.get('b') or 0)
+            fixed = bool(entry.get('f')) or (not error and not limit)
+            name = f'{element.parameter}{component}' if two_comp or component == 2 else element.parameter
+            parameters[name] = (value, error, error, 'dex', flags_value(fixed, limit))
     return parameters
 
 

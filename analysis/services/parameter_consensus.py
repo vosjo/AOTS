@@ -98,6 +98,7 @@ def list_measurement_candidates(star, name: str, component: int):
         component=component,
         valid=True,
         fixed=False,   # held fixed in a fit: no measurement
+        limit=0,       # upper/lower limits are not averaged
         average=False,
     )
     qs = _filter_by_name(qs, name)
@@ -346,17 +347,38 @@ def _resolve_with_policy(candidates, policy, project) -> ConsensusResult | None:
     return None
 
 
+def _distinct_measurements(candidates):
+    """
+    Identical measurements (same value, errors and unit) count once: they are
+    one result reported twice, e.g. the tied parameters of an ASTRA fit over
+    several spectra, which ASTRA stores on each spectrum. A row from an
+    analysis is kept over a catalog copy.
+    """
+    from django.db.models import F
+
+    keep, seen = [], set()
+    rows = candidates.order_by(F('analysis_id').asc(nulls_last=True), 'pk').values_list(
+        'pk', 'value', 'error_l', 'error_u', 'unit',
+    )
+    for pk, value, error_l, error_u, unit in rows:
+        key = (value, error_l, error_u, (unit or '').strip())
+        if key not in seen:
+            seen.add(key)
+            keep.append(pk)
+    return candidates.filter(pk__in=keep)
+
+
 def resolve_consensus(star, name: str, component: int = SYSTEM) -> ConsensusResult | None:
     """Compute consensus for one star parameter from project policy."""
     policy = get_policy(star.project, name, component)
-    candidates = list_measurement_candidates(star, name, component)
+    candidates = _distinct_measurements(list_measurement_candidates(star, name, component))
     return _resolve_with_policy(candidates, policy, star.project)
 
 
 def resolve_catalog_consensus(star, name: str, component: int = SYSTEM) -> ConsensusResult | None:
     """Consensus from catalog ParameterSource measurements only."""
     policy = get_policy(star.project, name, component)
-    candidates = list_catalog_measurement_candidates(star, name, component)
+    candidates = _distinct_measurements(list_catalog_measurement_candidates(star, name, component))
     return _resolve_with_policy(candidates, policy, star.project)
 
 
@@ -436,7 +458,7 @@ def sync_consensus_for_star(star) -> None:
 
     names: dict[tuple[str, int], str] = {}
     for name, component in Parameter.objects.filter(
-        star=star, average=False, valid=True, fixed=False,
+        star=star, average=False, valid=True, fixed=False, limit=0,
     ).values_list('name', 'component'):
         names.setdefault((name.lower(), component), name)
     # Cache rows whose measurements are gone (deleted, renamed or now marked

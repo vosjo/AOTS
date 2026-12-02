@@ -85,6 +85,10 @@ class Parameter(models.Model):
     # Shown, but never used for consensus values or derived parameters.
     fixed = models.BooleanField(default=False)
 
+    # -1 upper limit (e.g. an abundance whose lines are not detected), +1 lower
+    # limit, 0 a measurement. Limits are shown, but not used for consensus values.
+    limit = models.SmallIntegerField(default=0)
+
     # Materialized consensus cache metadata (average=True rows only).
     # The ``average`` flag marks the cached consensus row, not a semantic average.
     consensus_rule = models.CharField(max_length=40, blank=True, default='')
@@ -131,7 +135,9 @@ class Parameter(models.Model):
         return round_value(self.error_u, self.name, rounding_error(self.error_l, self.error_u))
 
     def display_value(self):
-        return format_value_with_errors(self.value, self.error_l, self.error_u, self.name, fixed=self.fixed)
+        return format_value_with_errors(
+            self.value, self.error_l, self.error_u, self.name, fixed=self.fixed, limit=self.limit,
+        )
 
     def __str__(self):
         if self.analysis_id:

@@ -398,6 +398,7 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
                     result.created_analyses += 1
 
             _import_summary_parameters(project, star, astra_star)
+            _import_references(star, astra_star)
 
     batch.status = 'completed'
     batch.summary = {
@@ -429,7 +430,57 @@ _SUMMARY_FIELDS = (
     ('sedMass2', 'sedEMass2', 'm', 2, 'solMass'),
     ('sedRadius2', 'sedERadius2', 'rad', 2, 'solRad'),
     ('sedLum2', 'sedELum2', 'L', 2, 'solLum'),
+    # Galactic kinematics (heliocentric UVW, galactocentric XYZ; see DEFAULT_PARAMETERS).
+    ('galU', 'galEU', 'gal_u', 0, 'km/s'),
+    ('galV', 'galEV', 'gal_v', 0, 'km/s'),
+    ('galW', 'galEW', 'gal_w', 0, 'km/s'),
+    ('galX', 'galEX', 'gal_x', 0, 'kpc'),
+    ('galY', 'galEY', 'gal_y', 0, 'kpc'),
+    ('galZ', 'galEZ', 'gal_z', 0, 'kpc'),
+    ('galPThin', 'galEPThin', 'p_thin', 0, ''),
+    ('galPThick', 'galEPThick', 'p_thick', 0, ''),
+    ('galPHalo', 'galEPHalo', 'p_halo', 0, ''),
 )
+# Fields where 0 is a value, not ASTRA's "unset" (e.g. no halo membership).
+_ZERO_IS_VALUE = frozenset({'p_thin', 'p_thick', 'p_halo'})
+
+
+def _import_summary_abundances(star, source, astra_star: dict) -> None:
+    """
+    The star's adopted element abundances (``abund_<el>``, ``e_abund_<el>``,
+    ``abund_<el>_limit``; log n(X)/n_total) as primary-component parameters.
+
+    ASTRA adopts them from the best spectral fit; when the package carries the
+    fits' abundances, those are imported instead, so the same values do not
+    count twice (and with a shrunken error) in the consensus.
+    """
+    from analysis.models.elements import ELEMENTS, is_switched_off
+
+    if any(fit.get('abund') for spec in astra_star.get('spectra') or [] for fit in spec.get('fits') or []):
+        return
+    for element in ELEMENTS:
+        value = finite_astra_value(astra_star.get(f'abund_{element.suffix}'))
+        if value is None or is_switched_off(value):
+            continue
+        error = abs(finite_astra_value(astra_star.get(f'e_abund_{element.suffix}')) or 0.0)
+        limit = int(astra_star.get(f'abund_{element.suffix}_limit') or 0)
+        Parameter.objects.filter(
+            star=star, name=element.parameter, component=1, parameter_source=source, analysis__isnull=True,
+        ).delete()
+        parameter_io.create_measurement(
+            star=star, name=element.parameter, component=1, value=value, error_l=error, error_u=error,
+            unit='dex', limit=limit, parameter_source=source, run_after=False,
+        )
+
+
+def _import_references(star, astra_star: dict) -> None:
+    """ASTRA's SIMBAD bibliography (ADS bibcodes); a re-import adds new ones."""
+    from stars.models import StarReference
+
+    for bibcode in astra_star.get('bibcodes') or []:
+        bibcode = str(bibcode or '').strip()
+        if bibcode:
+            StarReference.objects.get_or_create(star=star, bibcode=bibcode, defaults={'source': 'ASTRA'})
 
 
 def _import_gaia_catalog(star, astra_star: dict) -> None:
@@ -458,12 +509,57 @@ def _summary_values(astra_star: dict) -> dict:
     return dict(astra_star, ruwe=ruwe) if ruwe is not None else astra_star
 
 
+def _summary_keys_from_fits(astra_star: dict) -> set[str]:
+    """
+    Star summary fields whose value the package's fits carry themselves:
+    ASTRA adopts the star's Teff/log g/He from the best spectral fit, K and P
+    from the best RV fit, the inclination from the LC fit and M/R/L from the
+    SED model. Those fits are imported, so the star copies are left out.
+    """
+    def finite(value) -> bool:
+        value = finite_astra_value(value)
+        return value is not None and value != 0
+
+    keys = {
+        key
+        for spec in astra_star.get('spectra') or []
+        for fit in spec.get('fits') or []
+        for key in ('teff', 'logg', 'he')
+        if finite_astra_value(fit.get(key)) is not None
+    }
+    rv_fits = (astra_star.get('rv') or {}).get('fits') or []
+    if any(finite(fit.get('K')) for fit in rv_fits):
+        keys.add('rvK')
+    if any(finite(fit.get('period')) for fit in rv_fits):
+        keys.add('rvPeriod')
+    photometry = astra_star.get('photometry') or {}
+    lc_fits = [fit for fits in (photometry.get('lcFits') or {}).values() for fit in fits or []]
+    if any(finite(fit.get('incl')) for fit in lc_fits):
+        keys.add('photIncl')
+    for model in photometry.get('sedModels') or []:
+        for comp in model.get('components') or []:
+            idx = int(comp.get('idx') or 1)
+            for json_key, summary_key in (('M', 'sedMass'), ('R', 'sedRadius'), ('L', 'sedLum')):
+                if finite((comp.get(json_key) or {}).get('v')):
+                    keys.add(f'{summary_key}{idx}')
+    return keys
+
+
 def _import_summary_parameters(project, star, astra_star: dict) -> None:
     source = _parameter_source(project)
     summary = _summary_values(astra_star)
+    from_fits = _summary_keys_from_fits(astra_star)
     for astra_key, err_key, name, component, unit in _SUMMARY_FIELDS:
         value = finite_astra_value(summary.get(astra_key))
-        if not value:
+        # ASTRA adopts these star values from its best fits; with the fits in
+        # the package they arrive through them, so the same value does not
+        # count twice (with a shrunken error) in the consensus.
+        if astra_key in from_fits:
+            Parameter.objects.filter(
+                star=star, name=name, component=component, parameter_source=source, analysis__isnull=True,
+            ).delete()
+            continue
+        if value is None or (not value and name not in _ZERO_IS_VALUE):
             continue
         # ASTRA's He comes from the adopted spectral fit; without an error it was
         # held fixed there (e.g. -1), not measured: kept, but marked fixed.
@@ -489,6 +585,7 @@ def _import_summary_parameters(project, star, astra_star: dict) -> None:
             parameter_source=source,
             run_after=False,
         )
+    _import_summary_abundances(star, source, astra_star)
     _import_gaia_catalog(star, astra_star)
 
     # Also creates derived parameters these values enable (e.g. the companion

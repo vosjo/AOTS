@@ -21,6 +21,8 @@ def _rv_statistics(analmethod, data) -> dict:
 
 def create_parameters(analmethod, data):
     """Adds all parameters from the analfile."""
+    from analysis.auxil.parameter_flags import record_flags
+
     parameters = read_analyses.get_parameters(data)
     parameters.update(_rv_statistics(analmethod, data))
     for name, value in parameters.items():
@@ -41,7 +43,8 @@ def create_parameters(analmethod, data):
             error_l=value[1],
             error_u=value[2],
             unit=value[3],
-            fixed=len(value) > 4 and bool(value[4]),
+            fixed=record_flags(value)[0],
+            limit=record_flags(value)[1],
             analysis=analmethod,
             run_after=False,
         )

@@ -511,7 +511,10 @@ def _parameter_provenance_label(param) -> str:
 #   Get all parameters for the parameter overview
 def get_params(star_id, *, catalog_only=False):
     from django.db.models import Q
+    from django.db.models.functions import Abs
 
+    from analysis.models.default_values import KINEMATIC_PARAMETERS
+    from analysis.models.elements import ABUNDANCE_PARAMETERS
     from analysis.models.parameter_source import ParameterSourceKind
     from analysis.services.parameter_consensus import (
         consensus_provenance_display,
@@ -540,8 +543,10 @@ def get_params(star_id, *, catalog_only=False):
                 Q(analysis__isnull=False)
                 | Q(parameter_source__kind=ParameterSourceKind.CATALOG),
             )
+        # Kinematics and abundances have their own panels on the star page (stars.services).
         pNames = sorted(
-            name_qs.values_list('name', flat=True).distinct(),
+            name_qs.exclude(name__in=(*KINEMATIC_PARAMETERS, *ABUNDANCE_PARAMETERS))
+            .values_list('name', flat=True).distinct(),
             key=analModels.parameter_order,
         )
 
@@ -550,7 +555,11 @@ def get_params(star_id, *, catalog_only=False):
             consensus = get_consensus_parameter(star, name, comp)
             result = resolve(star, name, comp)
             # Prefer a measurement over a value held fixed in a fit.
-            pinfo = name_qs.filter(name__exact=name).order_by('fixed', 'pk').first()
+            pinfo = (
+                name_qs.filter(name__exact=name)
+                .order_by('fixed', Abs('limit'), 'pk')
+                .first()
+            )
 
             if consensus:
                 display_value = _parameter_display_value(consensus)
@@ -575,7 +584,7 @@ def get_params(star_id, *, catalog_only=False):
                     star, name, comp, catalog_only=catalog_only,
                 )
             ]
-            # Values held fixed in fits never enter the consensus; list them marked.
+            # Values held fixed in fits and limits never enter the consensus; list them marked.
             shown_pk = pinfo.pk if pinfo is not None and not (consensus or result) else None
             others += [
                 {
@@ -583,7 +592,8 @@ def get_params(star_id, *, catalog_only=False):
                     'value': _parameter_display_value(param),
                     'provenance': provenance_label_for_parameter(param),
                 }
-                for param in (name_qs if catalog_only else base_qs).filter(name__exact=name, fixed=True)
+                for param in (name_qs if catalog_only else base_qs).filter(name__exact=name)
+                .filter(Q(fixed=True) | ~Q(limit=0))
                 .exclude(pk=shown_pk)
                 .select_related('parameter_source', 'analysis')
                 .order_by('pk')

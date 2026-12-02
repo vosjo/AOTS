@@ -1,5 +1,6 @@
 import numpy as np
 
+from analysis.models.elements import ELEMENTS
 from analysis.parameter_aliases import STORED_PARAMETER_ALIASES, stored_parameter_lookup_names
 
 # -- Method related constants
@@ -43,6 +44,15 @@ PARAMETER_DECIMALS = {
     'delta_rv': 1,
     'logp': 1,
     'rv_mean': 1,
+    'gal_u': 1,
+    'gal_v': 1,
+    'gal_w': 1,
+    'gal_x': 3,
+    'gal_y': 3,
+    'gal_z': 3,
+    'p_thin': 2,
+    'p_thick': 2,
+    'p_halo': 2,
     'dilution': 2,
     'p': 3,
     't0': 3,
@@ -88,6 +98,19 @@ DEFAULT_PARAMETERS = {
     'delta_rv': 'km/s',     # RV range of the primary's measurements
     'logp': '',             # log false-alarm probability of a constant RV
     'rv_mean': 'km/s',      # mean RV of the primary's measurements
+    # Galactic kinematics (ASTRA): heliocentric UVW, U towards the Galactic
+    # centre, no LSR correction (Johnson & Soderblom 1987); galactocentric
+    # right-handed XYZ with the Sun at X ~ -8.4 kpc; population probabilities.
+    # Prefixed: names are matched case-insensitively, a bare "Z" would be "z".
+    'gal_u': 'km/s',
+    'gal_v': 'km/s',
+    'gal_w': 'km/s',
+    'gal_x': 'kpc',
+    'gal_y': 'kpc',
+    'gal_z': 'kpc',
+    'p_thin': '',
+    'p_thick': '',
+    'p_halo': '',
 }
 
 #   Parameter aliases
@@ -183,8 +206,9 @@ def rounding_error(error_l, error_u):
     return min(errors) if errors else None
 
 
-# Shown instead of an error for parameters held fixed in a fit.
+# Shown instead of an error for parameters held fixed in a fit, and for limits.
 FIXED_ERROR_DISPLAY = 'fixed'
+LIMIT_ERROR_DISPLAY = {-1: 'upper limit', 1: 'lower limit'}
 
 
 def format_errors(error_l, error_u, name=None):
@@ -195,8 +219,13 @@ def format_errors(error_l, error_u, name=None):
     return f'+{round_value(error_u or 0, name, err)}/−{round_value(error_l or 0, name, err)}'
 
 
-def format_value_with_errors(value, error_l, error_u, name=None, *, fixed=False):
-    """'v ± e' or 'v +u/−l' (see format_errors); 'v (fixed)' for a value held fixed in a fit."""
+def format_value_with_errors(value, error_l, error_u, name=None, *, fixed=False, limit=0):
+    """
+    'v ± e' or 'v +u/−l' (see format_errors); 'v (fixed)' for a value held
+    fixed in a fit; '< v' / '> v' for an upper / lower limit.
+    """
+    if limit:
+        return f'{"<" if limit < 0 else ">"} {round_value(value, name, rounding_error(error_l, error_u))}'
     if fixed:
         return f'{round_value(value, name)} ({FIXED_ERROR_DISPLAY})'
     rounded = round_value(value, name, rounding_error(error_l, error_u))
@@ -224,6 +253,17 @@ PARAMETER_ORDER = {
     'vrot': 16,
     'dilution': 17,
 }
+
+
+# Element abundances (log n(X)/n_total, GAEL convention; analysis.models.elements).
+for _element in ELEMENTS:
+    DEFAULT_PARAMETERS[_element.parameter] = 'dex'
+    PARAMETER_DECIMALS[_element.parameter] = 2
+
+# Shown in the star page's kinematics panel instead of the parameter table.
+KINEMATIC_PARAMETERS = (
+    'gal_u', 'gal_v', 'gal_w', 'gal_x', 'gal_y', 'gal_z', 'p_thin', 'p_thick', 'p_halo',
+)
 
 
 def parameter_order(name):

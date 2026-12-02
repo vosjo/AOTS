@@ -23,6 +23,8 @@ from typing import Any
 import h5py
 import numpy as np
 
+from analysis.auxil.parameter_flags import parse_flags
+
 MULTI_FIT_FORMAT_VERSION = 2
 LEGACY_FIT_ID = 'legacy'
 
@@ -177,7 +179,7 @@ def _write_parameters_group(parent: h5py.Group, parameters: dict[str, tuple]) ->
     if not parameters:
         return
     grp = parent.create_group('PARAMETERS')
-    # Records are (value, err_l, err_u, unit[, fixed]).
+    # Records are (value, err_l, err_u, unit[, flags]); see parameter_flags.
     for name, (value, err_l, err_u, unit, *flags) in parameters.items():
         dtype = np.dtype([
             ('value', 'f8'),
@@ -188,8 +190,11 @@ def _write_parameters_group(parent: h5py.Group, parameters: dict[str, tuple]) ->
         ds = grp.create_dataset(name, data=arr)
         if unit:
             ds.attrs['unit'] = unit
-        if flags and flags[0]:
+        fixed, limit = parse_flags(flags[0] if flags else None)
+        if fixed:
             ds.attrs['fixed'] = True
+        if limit:
+            ds.attrs['limit'] = limit
 
 
 def _write_model_group(

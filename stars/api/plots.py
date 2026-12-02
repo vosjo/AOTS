@@ -59,6 +59,20 @@ def _history_user_display(user):
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
+def star_abundance_plot(request, pk):
+    from stars.services.abundances import plot_abundance_pattern, star_abundances
+
+    star = get_object_if_allowed(Star, request, pk, select_related=('project',))
+    abundances = star_abundances(star)
+    if abundances is None:
+        return Response({'detail': 'No element abundances.'}, status=404)
+    return Response(bokeh_embed_response(
+        plot_abundance_pattern(abundances, theme=request.query_params.get('theme')),
+    ))
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
 def star_sed_plot(request, pk):
     star = get_object_if_allowed(Star, request, pk, select_related=('project',))
     return Response(bokeh_embed_response(

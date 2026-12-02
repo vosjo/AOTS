@@ -1,6 +1,7 @@
 from astropy import units as u
 from astropy.coordinates.angles import Angle
 
+from analysis.auxil.parameter_flags import flags_value, parse_flags
 from analysis.categories import uses_sed_hdf5_reader
 from analysis.models.default_values import DEFAULT_PARAMETERS, UNIT_ALIASES
 from analysis.services.metallicity import metallicity_to_feh_dex
@@ -111,12 +112,14 @@ def get_basic_info(data):
 def _parameter_record_to_dict(parameter):
     if isinstance(parameter, (list, tuple)):
         value, err_l, err_u, unit, *flags = parameter
+        fixed, limit = parse_flags(flags[0] if flags else None)
         return {
             'value': value,
             'err_l': err_l,
             'err_u': err_u,
             'unit': unit,
-            'fixed': bool(flags and flags[0]),
+            'fixed': fixed,
+            'limit': limit,
         }
     record = dict(parameter)
     if 'err_l' not in record and 'err' in record:
@@ -126,12 +129,13 @@ def _parameter_record_to_dict(parameter):
 
 
 def _record_to_tuple(record):
-    """[value, error_l, error_u, unit], plus True for a parameter held fixed in the fit."""
+    """[value, error_l, error_u, unit], plus flags (fixed / limit) when set; see parameter_flags."""
     err_l = record['err_l']
     err_u = record['err_u']
     out = [record['value'], err_l, err_u, record['unit']]
-    if record.get('fixed'):
-        out.append(True)
+    flags = flags_value(record.get('fixed'), record.get('limit'))
+    if flags is not None:
+        out.append(flags)
     return out
 
 
@@ -340,6 +344,7 @@ def _table_params_to_dict(pars: dict) -> dict:
                 'err_u': float(row['err_u']),
                 'unit': unit,
                 'fixed': bool(meta.get('fixed', False)),
+                'limit': int(meta.get('limit', 0) or 0),
             }
         else:
             out[name] = raw

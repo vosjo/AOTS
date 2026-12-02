@@ -14,6 +14,9 @@ from observations.api.formatting import format_float_negative_na, hjd2date
 from stars.api.serializers import IdentifierListSerializer, StarSerializer
 from stars.auxil import get_params
 from stars.models import Star
+from stars.services.abundances import star_abundances
+from stars.services.kinematics import star_kinematics
+from stars.services.references import describe_bibcode
 
 
 def _param_display(value: str) -> str:
@@ -205,6 +208,15 @@ def build_star_detail_payload(star, request=None):
             star.identifier_set.all(),
             many=True,
         ).data,
+        'kinematics': star_kinematics(star),
+        'abundances': star_abundances(star),
+        'references': [
+            dict(
+                describe_bibcode(ref.bibcode),
+                pk=ref.pk, bibcode=ref.bibcode, url=ref.ads_url, source=ref.source,
+            )
+            for ref in star.references.all()
+        ],
         'stilism_url': (
             f'https://stilism.obspm.fr/reddening?frame=icrs&vlong={ra}&ulong=deg'
             f'&vlat={dec}&ulat=deg'
@@ -226,6 +238,7 @@ def star_detail_bootstrap(request, pk):
             'lightcurve_set',
             'rawspecfile_set',
             'spectrum_set__specfile_set__rawspecfile_set',
+            'references',
         ),
         pk=pk,
     )

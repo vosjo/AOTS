@@ -111,10 +111,12 @@ class AstraExtrasTests(TestCase):
     def test_fixed_parameters_stay_out_of_consensus(self):
         consensus = {p.cname: p for p in consensus_queryset(star=self.star)}
         self.assertNotIn('vmicro', consensus)
-        # The star summary He has no error (fixed); the consensus takes the fitted one.
-        summary_he = Parameter.objects.get(star=self.star, name='he', analysis__isnull=True, average=False)
-        self.assertTrue(summary_he.fixed)
         self.assertEqual(consensus['he'].value, -1.5)
+        # The star's He is ASTRA's adopted fit value; with the fit in the package
+        # it is not imported a second time.
+        self.assertFalse(
+            Parameter.objects.filter(star=self.star, name='he', analysis__isnull=True, average=False).exists(),
+        )
 
     def test_fixed_flag_survives_hdf5_container_merge(self):
         import tempfile
@@ -247,8 +249,7 @@ class FixedParameterOverviewTests(AstraExtrasTests):
         # Only a fixed value exists: shown, marked instead of '± 0'.
         self.assertEqual(rows[('vmicro', 'System')]['value'], '0.0 (fixed)')
         self.assertTrue(rows[('he', 'System')]['value'].startswith('-1.5'))
-        # ASTRA's summary He (primary) was held fixed: shown marked, no consensus.
-        self.assertEqual(rows[('he', 'Primary')]['value'], '-1.0 (fixed)')
+        self.assertNotIn(('he', 'Primary'), rows)   # star value not doubled (see SummaryValueTests)
 
     def test_fixed_value_listed_beside_consensus(self):
         from analysis.services import parameter_io
@@ -283,3 +284,104 @@ class ConsensusCleanupTests(TestCase):
         Parameter.objects.filter(pk=param.pk).delete()
         sync_consensus_for_star(star)
         self.assertFalse(consensus_queryset(star=star).filter(name='z').exists())
+
+
+class SummaryValueTests(TestCase):
+    """ASTRA's star values (adopted from the best fits) without and with the fits in the package."""
+
+    def _import(self, spectra):
+        star = {
+            'id': 'sum-star', 'alias': 'Summary Star', 'ra': 1.0, 'dec': 2.0, 'spectra': spectra,
+            'teff': 20000.0, 'e_teff': 300.0, 'logg': 5.5, 'e_logg': 0.1, 'he': -1.0,
+        }
+        project = Project.objects.create(name='Summary values', description='')
+        import_astra_package(project, write_astra_package([star], blob_pool=BlobPool()))
+        return Star.objects.get(project=project)
+
+    def test_star_values_without_fits(self):
+        star = self._import([])
+        summary = {p.name: p for p in Parameter.objects.filter(star=star, analysis__isnull=True, average=False)}
+        self.assertEqual((summary['teff'].value, summary['teff'].component), (20000.0, 1))
+        # He without an error was held fixed in ASTRA's fit: kept, marked.
+        self.assertTrue(summary['he'].fixed)
+
+    def test_star_values_with_fits_count_once(self):
+        bp = BlobPool()
+        star = self._import([])
+        Parameter.objects.filter(star=star).delete()
+        wl = [4000.0 + i for i in range(10)]
+        spectra = [{
+            'id': 'sum-spec', 'instrument': 'Echelle', 'time': {'bjd': 2461282.33},
+            'b_wl': bp.add_doubles(wl), 'b_flux': bp.add_doubles([1.0] * 10),
+            'fits': [{'id': 'sum-fit', 'isBestFit': True, 'teff': 20000.0, 'teffErr': 300.0,
+                      'logg': 5.5, 'loggErr': 0.1}],
+        }]
+        star_json = {
+            'id': 'sum-star', 'alias': 'Summary Star', 'ra': 1.0, 'dec': 2.0, 'spectra': spectra,
+            'teff': 20000.0, 'e_teff': 300.0, 'logg': 5.5, 'e_logg': 0.1, 'he': -1.0,
+        }
+        import_astra_package(star.project, write_astra_package([star_json], blob_pool=bp))
+        teff = Parameter.objects.filter(star=star, name='teff', average=False)
+        self.assertEqual(list(teff.values_list('analysis__category', flat=True)), ['spectral_fit'])
+        # He is not in the fit: the star value still arrives.
+        self.assertTrue(Parameter.objects.filter(star=star, name='he', analysis__isnull=True).exists())
+        consensus = {p.name: p for p in consensus_queryset(star=star)}
+        self.assertEqual(consensus['teff'].error_u, 300.0)   # not shrunk by a duplicate
+
+
+class AdoptedValueTests(TestCase):
+    """Star values ASTRA adopts from RV, LC and SED fits are not imported next to those fits."""
+
+    def test_rv_and_sed_values_come_from_the_fits(self):
+        bp = BlobPool()
+        star = {
+            'id': 'adopt', 'alias': 'Adopted Star', 'ra': 1.0, 'dec': 2.0, 'spectra': [],
+            'rvK': 40.0, 'rvEK': 1.0, 'rvPeriod': 2.5, 'rvEPeriod': 0.01,
+            'sedMass1': 0.5, 'sedEMass1': 0.05, 'photIncl': 80.0, 'photEIncl': 2.0,
+            'rv': {
+                'id': 'adopt-rv',
+                'points': [
+                    {'id': 'a', 'rv': -30.0, 'errFormal': 1.0, 'time': {'bjd': 2461000.0}},
+                    {'id': 'b', 'rv': 30.0, 'errFormal': 1.0, 'time': {'bjd': 2461001.0}},
+                ],
+                'fits': [{'id': 'adopt-fit', 'isBestFit': True, 'K': 40.0, 'KErr': 1.0, 'gamma': 0.0,
+                          'period': 2.5, 'periodErr': 0.01, 'phi': 0.0}],
+            },
+        }
+        project = Project.objects.create(name='Adopted', description='')
+        import_astra_package(project, write_astra_package([star], blob_pool=bp))
+        star_obj = Star.objects.get(project=project)
+        summary = set(
+            Parameter.objects.filter(star=star_obj, analysis__isnull=True, average=False)
+            .values_list('name', flat=True)
+        )
+        # No RV fit copies; mass and inclination have no fit in this package, so they stay.
+        self.assertFalse({'k', 'p'} & summary)
+        self.assertTrue({'m', 'incl'} <= summary)
+
+
+class IdenticalMeasurementTests(TestCase):
+    """One result reported twice (e.g. a joint ASTRA fit stored on each spectrum) counts once."""
+
+    def test_identical_values_do_not_shrink_the_error(self):
+        from analysis.models.parameter_source import ParameterSource
+        from analysis.services import parameter_io
+
+        project = Project.objects.create(name='Identical', description='')
+        star = Star.objects.create(project=project, name='Twice', ra=1.0, dec=2.0)
+        for i, value in enumerate((100.0, 100.0)):
+            source = ParameterSource.objects.create(project=project, name=f'cat {i}')
+            parameter_io.create_measurement(
+                star=star, name='vrot', value=value, error_l=10.0, error_u=10.0, unit='km/s',
+                parameter_source=source,
+            )
+        consensus = consensus_queryset(star=star).get(name='vrot')
+        self.assertEqual((consensus.value, consensus.error_u), (100.0, 10.0))
+        # A different value is a second measurement and is averaged in.
+        other = ParameterSource.objects.create(project=project, name='cat 3')
+        parameter_io.create_measurement(
+            star=star, name='vrot', value=120.0, error_l=10.0, error_u=10.0, unit='km/s', parameter_source=other,
+        )
+        consensus = consensus_queryset(star=star).get(name='vrot')
+        self.assertAlmostEqual(consensus.value, 110.0)
+        self.assertAlmostEqual(consensus.error_u, 10.0 / 2 ** 0.5)

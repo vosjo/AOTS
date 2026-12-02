@@ -106,6 +106,9 @@ def _star_identifiers(star: Star) -> dict:
         elif name.startswith('J') and len(name) > 10:
             data['jname'] = name
     data.update(_star_catalog_fields(star))
+    bibcodes = list(star.references.values_list('bibcode', flat=True))
+    if bibcodes:
+        data['bibcodes'] = bibcodes
     return data
 
 

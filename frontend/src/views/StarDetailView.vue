@@ -18,6 +18,9 @@ import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import AladinMap from '@/components/AladinMap.vue'
 import BokehPlot from '@/components/BokehPlot.vue'
+import StarAbundancesPanel, { type StarAbundances } from '@/components/StarAbundancesPanel.vue'
+import StarKinematicsPanel, { type StarKinematics } from '@/components/StarKinematicsPanel.vue'
+import StarReferencesPanel, { type StarReference } from '@/components/StarReferencesPanel.vue'
 import { api, formatApiError } from '@/api/client'
 import { useProjectStore } from '@/stores/project'
 import { useAstraExport, astraDownloadFilename } from '@/composables/useAstraExport'
@@ -133,6 +136,9 @@ interface StarDetailPayload {
     duration: number
   }>
   identifiers: Array<{ pk: number; name: string; href: string }>
+  kinematics: StarKinematics | null
+  abundances: StarAbundances | null
+  references: StarReference[]
   stilism_url: string
 }
 
@@ -1199,6 +1205,27 @@ watch(editableParams, (data) => {
           </div>
         </section>
       </div>
+
+      <!-- Galactic kinematics and literature (ASTRA imports), side by side when wide. -->
+      <div
+        v-if="detail.kinematics || detail.references?.length"
+        class="grid gap-3 xl:grid-cols-2"
+      >
+        <StarKinematicsPanel
+          v-if="detail.kinematics"
+          :kinematics="detail.kinematics"
+        />
+        <StarReferencesPanel
+          v-if="detail.references?.length"
+          :references="detail.references"
+        />
+      </div>
+
+      <StarAbundancesPanel
+        v-if="detail.abundances"
+        :star-id="Number(star.pk)"
+        :abundances="detail.abundances"
+      />
 
       <section class="aots-panel-compact">
         <div class="flex items-center gap-2 mb-2">

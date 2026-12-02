@@ -58,6 +58,7 @@
 - [x] Asymmetric errors are stored (`error_l`/`error_u`), ingested in the right order and shown as `v +u/−l` (`format_value_with_errors`)
 - [x] Asymmetric errors for derived parameters: inputs sampled from split normals, value at the central inputs, errors from the 16th/84th percentiles, unphysical samples dropped (`parameter_derivation.propagate`)
 - [x] Inclination `incl` and the parameters it enables: dynamical masses `mdyn1`/`mdyn2`, companion mass `mcomp2`, semi-major axis `a`; missing derived parameters are created once their inputs arrive (`parameter_io.create_missing_derived`)
+- [x] Identical measurements (same value, errors, unit) count once in the consensus, e.g. the tied parameters of an ASTRA fit over several spectra, stored on each spectrum (`parameter_consensus._distinct_measurements`)
 - [ ] Weighted-average consensus combines asymmetric errors into one symmetric error (single-source consensus keeps both); define a rule for asymmetric inputs
 
 See [docs/architecture.md](docs/architecture.md) for domain models, service layers, and I/O conventions.

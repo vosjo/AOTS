@@ -3,7 +3,7 @@ from rest_framework import routers
 
 from .gaia_views import star_fetch_gaia_dr3, stars_fetch_gaia_dr3_bulk
 from .photometry_views import stars_fetch_photometry_vizier_bulk
-from .plots import star_analysis_plots, star_sed_plot
+from .plots import star_abundance_plot, star_analysis_plots, star_sed_plot
 from .simbad_views import star_sync_simbad_identifiers, stars_sync_simbad_identifiers_bulk
 from .star_detail import star_detail_bootstrap, star_parameters_overview
 from .star_mutations import (
@@ -57,6 +57,7 @@ urlpatterns = [
         name='stars_specfiles',
     ),
     path('stars/<int:pk>/sed/', star_sed_plot, name='star-sed-plot'),
+    path('stars/<int:pk>/abundances/', star_abundance_plot, name='star-abundance-plot'),
     path('stars/<int:pk>/analysis-plots/', star_analysis_plots, name='star-analysis-plots'),
     path('stars/<int:pk>/detail/', star_detail_bootstrap, name='star-detail-bootstrap'),
     path(

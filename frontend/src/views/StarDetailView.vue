@@ -815,7 +815,16 @@ watch(editableParams, (data) => {
 
     <div class="flex-1 min-w-0 space-y-3">
       <div class="aots-detail-header">
-        <div class="absolute top-1 right-1 flex items-center gap-2">
+        <h1 class="text-lg font-semibold m-0">{{ headerTitle }}</h1>
+        <span class="inline-flex items-center gap-1.5 text-sm text-aots-muted">
+          <i
+            class="inline-block w-2 h-2 rounded-full shrink-0"
+            :class="statusDot(star.observing_status)"
+          />
+          {{ star.observing_status_display }}
+        </span>
+        <!-- In the flow, right-aligned: centred vertically on the title row. -->
+        <div class="ml-auto flex items-center gap-2">
           <AppButton
             v-if="canEdit"
             variant="secondary"
@@ -839,17 +848,8 @@ watch(editableParams, (data) => {
             <Trash2 class="w-3.5 h-3.5" /> Delete system
           </AppButton>
         </div>
-
-        <h1 class="text-lg font-semibold m-0">{{ headerTitle }}</h1>
-        <span class="inline-flex items-center gap-1.5 text-sm text-aots-muted">
-          <i
-            class="inline-block w-2 h-2 rounded-full shrink-0"
-            :class="statusDot(star.observing_status)"
-          />
-          {{ star.observing_status_display }}
-        </span>
-        <AppAlert v-if="astraExportError" kind="error" class="mt-2">{{ astraExportError }}</AppAlert>
-        <p v-if="astraExport.state.busy" class="text-sm text-aots-muted mt-1">{{ astraExport.state.status }}</p>
+        <AppAlert v-if="astraExportError" kind="error" class="basis-full">{{ astraExportError }}</AppAlert>
+        <p v-if="astraExport.state.busy" class="basis-full m-0 text-sm text-aots-muted">{{ astraExport.state.status }}</p>
       </div>
 
       <!-- Basic data + sky map left, parameters right; the aliases/tags/notes strip fills
@@ -1034,9 +1034,9 @@ watch(editableParams, (data) => {
           </p>
         </section>
 
-        <!-- Aliases, tags and notes share one compact strip. -->
-        <section class="star-overview__strip aots-panel-compact grid content-start gap-x-6 gap-y-3 md:grid-cols-3">
-          <div class="min-w-0">
+        <!-- Aliases, tags and notes: three cards in one row (beside or below the parameters). -->
+        <div class="star-overview__strip grid content-start gap-3 md:grid-cols-3">
+          <section class="aots-panel-compact min-w-0">
             <div class="mb-1 flex items-center justify-between gap-2">
               <h2 class="text-sm font-medium">
                 Aliases
@@ -1122,9 +1122,9 @@ watch(editableParams, (data) => {
             >
               None known.
             </p>
-          </div>
+          </section>
 
-          <div class="min-w-0">
+          <section class="aots-panel-compact min-w-0">
             <div class="mb-1 flex items-center justify-between gap-2">
               <h2 class="text-sm font-medium">
                 Tags
@@ -1161,9 +1161,9 @@ watch(editableParams, (data) => {
             >
               No tags
             </p>
-          </div>
+          </section>
 
-          <div class="min-w-0">
+          <section class="aots-panel-compact min-w-0">
             <div class="mb-1 flex items-center justify-between gap-2">
               <h2 class="text-sm font-medium">
                 Notes
@@ -1202,8 +1202,8 @@ watch(editableParams, (data) => {
                 Save
               </AppButton>
             </div>
-          </div>
-        </section>
+          </section>
+        </div>
       </div>
 
       <!-- Galactic kinematics and literature (ASTRA imports), side by side when wide. -->
@@ -1811,6 +1811,12 @@ watch(editableParams, (data) => {
 
   .star-overview__strip {
     grid-area: strip;
+  }
+
+  /* Beside the sky map the strip row reaches down to the map's end: let the
+     three cards fill it instead of leaving a gap below them. */
+  .star-overview--beside .star-overview__strip {
+    align-content: stretch;
   }
 }
 </style>

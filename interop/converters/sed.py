@@ -102,8 +102,12 @@ def astra_band_id(system: str, passband: str, vizier: str = '') -> str:
     system_key = (system or '').strip().upper()
     band = (passband or '').strip().upper()
     survey = _ASTRA_SYSTEMS.get(system_key, system_key)
-    if survey == 'GAIA3' and (vizier or '').startswith('I/345'):
-        survey = 'GAIA2'
+    if survey == 'GAIA3':
+        catalog = (vizier or '').lower()
+        if catalog.startswith('i/345'):
+            survey = 'GAIA2'
+        elif 'dr4' in catalog:   # gaiadr4.gaia_source (ESA archive)
+            survey = 'GAIA4'
     band = _ASTRA_PASSBANDS.get(band, band)
     return f'{survey}.{band}' if survey else band
 

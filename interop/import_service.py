@@ -483,22 +483,24 @@ def _import_references(star, astra_star: dict) -> None:
             StarReference.objects.get_or_create(star=star, bibcode=bibcode, defaults={'source': 'ASTRA'})
 
 
+def astra_gaia_release(astra_star: dict) -> str:
+    """The Gaia release of ASTRA's star values: "DR4" (ASTRA 0.12+), else "DR3"."""
+    release = str(astra_star.get('gaiaRelease') or '').strip().upper()
+    return release if release in ('DR3', 'DR4') else 'DR3'
+
+
 def _import_gaia_catalog(star, astra_star: dict) -> None:
-    """ASTRA's Gaia DR3 photometry and astrometry, stored like a Gaia DR3 fetch."""
-    from stars.services.gaia_import import store_gaia_dr3_values
+    """ASTRA's Gaia photometry and astrometry, stored like a Gaia fetch of the same release."""
+    from stars.services.gaia_import import store_gaia_values
 
     def pair(key, err_key):
         value = finite_astra_value(astra_star.get(key))
         return None if value is None else (value, finite_astra_value(astra_star.get(err_key)) or 0.0)
 
-    photometry = {
-        'GAIA3.G': pair('gmag', 'e_gmag'),
-        'GAIA3.BP': pair('bp', 'e_bp'),
-        'GAIA3.RP': pair('rp', 'e_rp'),
-    }
+    photometry = {'G': pair('gmag', 'e_gmag'), 'BP': pair('bp', 'e_bp'), 'RP': pair('rp', 'e_rp')}
     astrometry = {'parallax': pair('plx', 'e_plx'), 'pmra': pair('pmra', 'e_pmra'), 'pmdec': pair('pmdec', 'e_pmdec')}
     if any(photometry.values()) or any(astrometry.values()):
-        store_gaia_dr3_values(star, photometry=photometry, **astrometry)
+        store_gaia_values(star, release=astra_gaia_release(astra_star), photometry=photometry, **astrometry)
 
 
 def _summary_values(astra_star: dict) -> dict:

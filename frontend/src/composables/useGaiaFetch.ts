@@ -18,7 +18,7 @@ export function useGaiaFetch(): BulkFetchState<GaiaBulkSummary> {
     async startBulk(starIds: number[], projectId: number, options?: { all?: boolean }) {
       if (!options?.all && !starIds.length) return
       state.busy = true
-      state.status = 'Starting Gaia DR3 fetch…'
+      state.status = 'Starting Gaia DR4 fetch…'
       state.lastSummary = null
       try {
         const res = await api<{ task_id: string; total: number }>(
@@ -30,9 +30,9 @@ export function useGaiaFetch(): BulkFetchState<GaiaBulkSummary> {
           },
         )
         state.lastSummary = await pollTask(res.task_id, res.total, {
-          label: 'Fetching Gaia DR3',
-          failureMessage: 'Gaia DR3 bulk fetch failed',
-          onProgress: (s, total) => progressWithMeta('Fetching Gaia DR3', total, s.meta),
+          label: 'Fetching Gaia DR4',
+          failureMessage: 'Gaia DR4 bulk fetch failed',
+          onProgress: (s, total) => progressWithMeta('Fetching Gaia DR4', total, s.meta),
         })
       } finally {
         state.busy = false

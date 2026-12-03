@@ -235,7 +235,7 @@ onMounted(load)
       <div>
         <h1 class="text-lg font-medium">Parameter consensus policies</h1>
         <p class="text-sm text-aots-muted mt-1">
-          Choose which measurements are authoritative per parameter (e.g. Gaia DR3 parallax).
+          Choose which measurements are authoritative per parameter (e.g. Gaia DR4 parallax).
         </p>
       </div>
       <AppButton v-if="canEdit" variant="primary" size="sm" @click="openCreate">

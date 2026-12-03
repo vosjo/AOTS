@@ -7,7 +7,7 @@ from celery.result import AsyncResult
 TASK_DISPLAY_NAMES = {
     'observations.tasks.build_bulk_download_zip_task': 'Bulk download',
     'observations.tasks.process_bulk_upload_task': 'Bulk upload',
-    'stars.tasks.fetch_gaia_bulk_task': 'Gaia DR3 fetch',
+    'stars.tasks.fetch_gaia_bulk_task': 'Gaia DR4 fetch',
     'stars.tasks.fetch_tess_bulk_task': 'TESS fetch',
     'stars.tasks.sync_simbad_identifiers_bulk_task': 'Simbad aliases',
     'observations.tasks.process_specfile_task': 'Process specfile',

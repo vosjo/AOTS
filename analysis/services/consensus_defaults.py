@@ -6,7 +6,7 @@ from analysis.categories import AnalysisCategory
 from analysis.models.consensus_policy import CONSENSUS_WILDCARD, ConsensusRuleKind
 from analysis.models.default_values import PRIMARY, SECONDARY, SYSTEM
 
-GAIA_SOURCE_PRIORITY = ['Gaia DR3', 'Gaia DR2']
+GAIA_SOURCE_PRIORITY = ['Gaia DR4', 'Gaia DR3', 'Gaia DR2']
 
 # Catalog astrometry / photometry (names match ParameterSource rows from Gaia import scripts).
 CATALOG_ASTROMETRY_PARAMETERS = (
@@ -16,6 +16,7 @@ CATALOG_ASTROMETRY_PARAMETERS = (
     'mag',
     'absolute_g_mag',
     'bp_rp',
+    'ruwe',
 )
 
 # Binary/system parameters from RV solutions.

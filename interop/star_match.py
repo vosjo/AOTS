@@ -61,13 +61,16 @@ def match_star(project, astra_star: dict) -> Star | None:
     ra = float(astra_star.get('ra') or 0)
     dec = float(astra_star.get('dec') or 0)
     source_id = normalize_source_id(astra_star.get('sourceId') or '')
+    dr3_id = normalize_source_id(astra_star.get('sourceIdDr3') or '')
     tic = (astra_star.get('tic') or '').strip()
     jname = (astra_star.get('jname') or '').strip()
     alias = (astra_star.get('alias') or '').strip()
 
-    if source_id:
+    # DR4 id (ASTRA 0.12+) or DR3 id; a star known by its DR3 id is matched
+    # through sourceIdDr3 as well.
+    for gaia_id in dict.fromkeys(i for i in (source_id, dr3_id) if i):
         for ident in Identifier.objects.filter(project=project).filter(
-            Q(name__iexact=source_id) | Q(name__icontains=source_id),
+            Q(name__iexact=gaia_id) | Q(name__icontains=gaia_id),
         ):
             if _position_match(ident.star, ra, dec):
                 return ident.star
@@ -105,9 +108,6 @@ def apply_identifiers(star: Star, astra_star: dict) -> None:
     alias = (astra_star.get('alias') or '').strip()
     if alias and alias.lower() != star.name.lower():
         pairs.append(alias)
-    source_id = (astra_star.get('sourceId') or '').strip()
-    if source_id:
-        pairs.append(source_id)
     tic = (astra_star.get('tic') or '').strip()
     if tic:
         pairs.append(f'TIC {tic}')
@@ -117,3 +117,15 @@ def apply_identifiers(star: Star, astra_star: dict) -> None:
 
     for name in pairs:
         Identifier.objects.get_or_create(project=star.project, star=star, name=name)
+
+    # Gaia ids as "Gaia DR4 <id>" / "Gaia DR3 <id>" (ASTRA 0.12+ names its
+    # release; older packages hold DR3 ids).
+    from interop.import_service import astra_gaia_release
+    from stars.services.gaia_import import set_gaia_identifiers
+
+    source_id = normalize_source_id(astra_star.get('sourceId') or '')
+    dr3_id = normalize_source_id(astra_star.get('sourceIdDr3') or '')
+    if astra_gaia_release(astra_star) == 'DR4':
+        set_gaia_identifiers(star, dr4=source_id, dr3=dr3_id)
+    else:
+        set_gaia_identifiers(star, dr3=source_id or dr3_id)

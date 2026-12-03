@@ -291,7 +291,7 @@ async function confirmGaiaFetch() {
     }
     const s = gaiaFetch.lastSummary
     if (s) {
-      gaiaSummaryMessage.value = `Gaia DR3 fetch complete: ${s.ok} updated, ${s.no_match} no match, ${s.partial} partial, ${s.failed} failed.`
+      gaiaSummaryMessage.value = `Gaia DR4 fetch complete: ${s.ok} updated, ${s.no_match} no match, ${s.partial} partial, ${s.failed} failed.`
     }
     await query.refetch()
   } catch (e) {
@@ -1047,24 +1047,24 @@ async function addSystem() {
     @click.self="gaiaDialog = false"
   >
     <div class="aots-panel w-full max-w-md">
-      <h3 class="font-medium mb-3">Fetch Gaia DR3</h3>
+      <h3 class="font-medium mb-3">Fetch Gaia DR4</h3>
       <p v-if="gaiaDialogMode === 'selected'" class="text-sm text-aots-muted">
-        Fetch Gaia DR3 data for {{ selectedIds.length }} selected system(s)?
-        Existing Gaia DR3 measurements will be replaced.
+        Fetch Gaia DR4 data for {{ selectedIds.length }} selected system(s)?
+        Existing Gaia DR4 measurements will be replaced.
       </p>
       <template v-else>
         <AppAlert kind="warning" class="mb-3">
-          You are about to fetch Gaia DR3 for
+          You are about to fetch Gaia DR4 for
           <template v-if="projectStarCount != null">{{ projectStarCount }}</template>
           <template v-else>all</template>
           systems in this project.
         </AppAlert>
         <p class="text-sm text-aots-muted">
-          Existing Gaia DR3 measurements will be replaced. This may take a while.
+          Existing Gaia DR4 measurements will be replaced. This may take a while.
         </p>
       </template>
       <div class="flex gap-2 mt-4">
-        <AppButton variant="primary" @click="confirmGaiaFetch">Fetch Gaia DR3</AppButton>
+        <AppButton variant="primary" @click="confirmGaiaFetch">Fetch Gaia DR4</AppButton>
         <AppButton variant="ghost" @click="gaiaDialog = false">Cancel</AppButton>
       </div>
     </div>

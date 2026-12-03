@@ -7,7 +7,7 @@ from observations.services.tess_import import (
     accumulate_tess_bulk_summary,
     import_tess_lightcurves_for_star,
 )
-from stars.services.gaia_import import import_gaia_dr3_for_star
+from stars.services.gaia_import import import_gaia_for_star
 
 logger = logging.getLogger('AOTS.tasks')
 
@@ -40,6 +40,19 @@ def fetch_gaia_bulk_task(self, project_pk, star_pks, user_pk):
         self.request.id,
     )
 
+    # Known Gaia ids are looked up in a few batched archive queries (the ESA
+    # archive throttles anonymous users); stars without one get a cone search.
+    from stars.services import gaia_archive
+    from stars.services.gaia_import import star_gaia_ids
+
+    try:
+        archive = gaia_archive.PrefetchedArchive(
+            [gid for star in stars for gid in star_gaia_ids(star).values()],
+        )
+    except gaia_archive.GaiaArchiveError as exc:
+        logger.warning('Gaia prefetch failed, fetching star by star: %s', exc)
+        archive = None
+
     for index, star in enumerate(stars, start=1):
         self.update_state(
             state='PROGRESS',
@@ -51,7 +64,7 @@ def fetch_gaia_bulk_task(self, project_pk, star_pks, user_pk):
             },
         )
         try:
-            result = import_gaia_dr3_for_star(star)
+            result = import_gaia_for_star(star, query=archive)
             if result.status == 'error':
                 summary['failed'] += 1
                 summary['errors'].append({

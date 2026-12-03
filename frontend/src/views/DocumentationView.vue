@@ -80,7 +80,7 @@
         Under <strong class="text-aots">Systems</strong> you manage stars: create one by one or via CSV bulk upload,
         assign <strong class="text-aots">tags</strong>, and store catalogue identifiers.
         From the systems list you can enrich selected (or all) stars with external data such as
-        Gaia DR3, SIMBAD aliases, VizieR photometry, or TESS-related fetches.
+        Gaia DR4, SIMBAD aliases, VizieR photometry, or TESS-related fetches.
       </p>
       <p class="text-aots-muted">
         The <strong class="text-aots">star detail</strong> page shows identifiers, parameters (consensus and other measurements),

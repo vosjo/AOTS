@@ -37,10 +37,18 @@ python manage.py migrate_rv_hdf5_layout
 - Export: `POST /api/interop/astra/export/` (`star_ids`, export flags)
 - Download: `GET /api/interop/astra/export/<task_id>/file/`
 
+## Gaia release
+
+AOTS uses **Gaia DR4** (`stars/services/gaia_archive.py`), like ASTRA 0.12+:
+
+- *Fetch* (star page, star list, star creation from SIMBAD): ESA Gaia archive TAP, `gaiadr4.gaia_source` (VizieR has no DR4 table). A star's Gaia id is used when it has one; a DR3 id is mapped to DR4 through `gaiadr4.dr3_neighbourhood` (about 1.6 % of sources changed their id); otherwise the nearest source within 2″ (DR4 positions refer to J2017.5). Stored: bands `GAIA4.G/BP/RP`, parameters `parallax`, `pmra`, `pmdec`, `ruwe` and the derived `mag`, `bp_rp`, `absolute_g_mag` of the source *Gaia DR4*, aliases „Gaia DR4 <id>“ and „Gaia DR3 <id>“ (SIMBAD and most tables still use the DR3 id). Bulk fetches look up known ids in batches of 500. The anonymous archive queue is often full after a release (HTTP 429): AOTS waits and retries, then reports that the archive is busy.
+- *Consensus:* source priority Gaia DR4 → DR3 → DR2 (migration `analysis` 0033 updates existing projects). DR3 values from earlier fetches or older ASTRA packages stay under the source *Gaia DR3* (bands `GAIA3.*`).
+- *ASTRA:* `gaiaRelease` names the release of the star's Gaia values and `sourceId`; DR4 values are stored as *Gaia DR4* / `GAIA4.*`, packages without it (before ASTRA 0.12) as DR3. `sourceIdDr3` becomes the „Gaia DR3“ alias and is used for matching. Export writes `sourceId`, `sourceIdDr3` and `gaiaRelease` from the aliases, and the star's Gaia fields from DR4 when it has them.
+
 ## Star matching on import
 
 1. `InteropRecord` ASTRA UUID (re-import)
-2. `sourceId` (normalized Gaia id) + position check
+2. `sourceId` (normalized Gaia id; DR4 or DR3, plus `sourceIdDr3`) + position check
 3. `tic`, `jname`, `alias` + position
 4. Coordinates (2″ tolerance)
 5. Create new star
@@ -97,7 +105,7 @@ Multiple ASTRA fits for the same spectrum, light curve, or star are merged into 
 
 Import keeps each ASTRA object as an `InteropOriginal` (per project): star, photometry container, spectrum, spectral fit, RV curve (points keyed by BJD and component, fits by id), light curve (per source), light-curve fit and SED model. Binary arrays AOTS does not use (error spectra, telluric transmission, masks, flags, magnitudes, …) are stored in an npz file next to it (`interop/originals.py`).
 
-Export overlays the AOTS entry on the original: values AOTS manages win (names, parameters, fits, flags it knows), everything else comes back unchanged. Objects deleted in AOTS are not exported; objects added in AOTS are exported as before. Fields where AOTS only has placeholders keep the original: RV point `id`/`source`/`time`, SED `components`/`objectName`/`isBestFit`/`observed`, the `has…` flags, and an unset RV `t0` (ASTRA states the epoch through `phi`). Light curves go back verbatim while AOTS still has all their points; otherwise AOTS rebuilds them. Gaia DR3 values stay star fields (`gmag`, `bp`, `rp`) for stars from ASTRA instead of also becoming photometry points.
+Export overlays the AOTS entry on the original: values AOTS manages win (names, parameters, fits, flags it knows), everything else comes back unchanged. Objects deleted in AOTS are not exported; objects added in AOTS are exported as before. Fields where AOTS only has placeholders keep the original: RV point `id`/`source`/`time`, SED `components`/`objectName`/`isBestFit`/`observed`, the `has…` flags, and an unset RV `t0` (ASTRA states the epoch through `phi`). Light curves go back verbatim while AOTS still has all their points; otherwise AOTS rebuilds them. Gaia values stay star fields (`gmag`, `bp`, `rp`) for stars from ASTRA instead of also becoming photometry points.
 
 Data imported before originals existed is exported as before; importing the package again fills in the originals.
 

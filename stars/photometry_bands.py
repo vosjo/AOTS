@@ -53,6 +53,12 @@ def _band(
 
 
 _BANDS: tuple[PhotometryBand, ...] = (
+    # Gaia DR4 (fetched from the ESA archive, stars.services.gaia_archive). The
+    # effective wavelengths and Vega zero points are DR3's until DR4's are
+    # adopted here; they only convert magnitudes to fluxes for the SED plot.
+    _band('GAIA4.G', 'GAIA4', 5822.39, 2.5e-9, vizier_fetch=False),
+    _band('GAIA4.BP', 'GAIA4', 5035.75, 4.08e-9, vizier_fetch=False),
+    _band('GAIA4.RP', 'GAIA4', 7619.96, 1.27e-9, vizier_fetch=False),
     _band(
         'GAIA3.G', 'GAIA3', 5822.39, 2.5e-9,
         csv_mag='phot_g_mean_mag', csv_err='phot_g_mean_magerr',
@@ -222,7 +228,8 @@ ALL_BANDS: dict[str, PhotometryBand] = {band.id: band for band in _BANDS}
 
 PASSBANDS: list[str] = [band.id for band in _BANDS if not band.legacy]
 
-GAIA_PHOTOMETRY_BANDS: tuple[str, ...] = ('GAIA3.G', 'GAIA3.BP', 'GAIA3.RP')
+# Bands a Gaia fetch stores (the release AOTS uses, see stars.services.gaia_archive).
+GAIA_PHOTOMETRY_BANDS: tuple[str, ...] = ('GAIA4.G', 'GAIA4.BP', 'GAIA4.RP')
 
 BAND_WAVELENGTHS: dict[str, float] = {
     band.id: band.wavelength_angstrom for band in _BANDS
@@ -247,6 +254,7 @@ SURVEY_PLOT_COLORS: dict[str, str] = {
     'SDSS': 'olive',
     'GAIA2': 'maroon',
     'GAIA3': 'maroon',
+    'GAIA4': 'firebrick',
     'APASS': 'gold',
     'GALEX': 'powderblue',
     'PANSTAR': 'green',
@@ -255,8 +263,9 @@ SURVEY_PLOT_COLORS: dict[str, str] = {
 }
 
 # Backward-compatible flat lists aligned with PASSBANDS order.
-photnames: list[str] = [CSV_MAG_BY_BAND[band_id] for band_id in PASSBANDS]
-errs: list[str] = [CSV_ERR_BY_BAND[band_id] for band_id in PASSBANDS]
+# (bands without a CSV column, e.g. GAIA4 from the archive fetch, are left out).
+photnames: list[str] = [CSV_MAG_BY_BAND[band_id] for band_id in PASSBANDS if band_id in CSV_MAG_BY_BAND]
+errs: list[str] = [CSV_ERR_BY_BAND[band_id] for band_id in PASSBANDS if band_id in CSV_ERR_BY_BAND]
 
 
 def build_vizier_catalogs() -> dict[str, dict[str, Any]]:

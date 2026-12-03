@@ -52,11 +52,13 @@ def _external_id(obj, source=InteropRecord.SOURCE_ASTRA) -> str:
     return str(uuid.uuid4())
 
 
-_GAIA_BAND_ASTRA = {
-    'GAIA3.G': ('gmag', 'e_gmag'),
-    'GAIA3.BP': ('bp', 'e_bp'),
-    'GAIA3.RP': ('rp', 'e_rp'),
+# ASTRA star fields of the Gaia bands (per release: GAIA4.G, GAIA3.G, ...).
+_GAIA_FIELD_ASTRA = {
+    'G': ('gmag', 'e_gmag'),
+    'BP': ('bp', 'e_bp'),
+    'RP': ('rp', 'e_rp'),
 }
+_GAIA_BAND_ASTRA = {f'GAIA{n}.{band}': keys for n in (3, 4) for band, keys in _GAIA_FIELD_ASTRA.items()}
 
 _ASTRA_PARAMETERS = (
     ('parallax', 'plx', 'e_plx'),
@@ -65,11 +67,26 @@ _ASTRA_PARAMETERS = (
 )
 
 
+def _gaia_release_of(star: Star) -> str:
+    """DR4 when the star has DR4 Gaia data or a DR4 id, else DR3."""
+    from stars.services.gaia_import import gaia_band, star_gaia_ids
+
+    if star_gaia_ids(star).get('DR4') or Photometry.objects.filter(star=star, band=gaia_band('DR4', 'G')).exists():
+        return 'DR4'
+    return 'DR3'
+
+
 def _star_catalog_fields(star: Star) -> dict:
     """Map AOTS Gaia photometry/parameters to ASTRA star summary fields (CMD, summary panel)."""
+    from stars.services.gaia_import import gaia_band
+
     data: dict = {}
-    for band, (mag_key, err_key) in _GAIA_BAND_ASTRA.items():
-        photo = Photometry.objects.filter(star=star, band=band).first()
+    release = _gaia_release_of(star)
+    for band, (mag_key, err_key) in _GAIA_FIELD_ASTRA.items():
+        photo = (
+            Photometry.objects.filter(star=star, band=gaia_band(release, band)).first()
+            or Photometry.objects.filter(star=star, band__in=[gaia_band(r, band) for r in ('DR4', 'DR3')]).first()
+        )
         if photo is None:
             continue
         data[mag_key] = photo.measurement
@@ -89,6 +106,24 @@ def _star_catalog_fields(star: Star) -> dict:
     return data
 
 
+def _gaia_ids(star: Star) -> dict:
+    """
+    ASTRA's bare Gaia ids: sourceId of the star's release (DR4 when known),
+    sourceIdDr3 for SIMBAD and DR3-keyed tables, gaiaRelease naming sourceId's release.
+    """
+    from stars.services.gaia_import import star_gaia_ids
+
+    ids = star_gaia_ids(star)
+    data: dict = {}
+    if ids.get('DR4'):
+        data.update(sourceId=ids['DR4'], gaiaRelease='DR4')
+    elif ids.get('DR3') or ids.get('unknown'):
+        data.update(sourceId=ids.get('DR3') or ids['unknown'], gaiaRelease='DR3')
+    if ids.get('DR3'):
+        data['sourceIdDr3'] = ids['DR3']
+    return data
+
+
 def _star_identifiers(star: Star) -> dict:
     data = {
         'id': _external_id(star),
@@ -100,11 +135,9 @@ def _star_identifiers(star: Star) -> dict:
         name = ident.name
         if name.startswith('TIC '):
             data['tic'] = name.replace('TIC ', '').strip()
-        elif name.startswith('Gaia'):
-            # ASTRA stores the bare Gaia source id ('Gaia DR3 123…' -> '123…').
-            data['sourceId'] = name.split()[-1]
         elif name.startswith('J') and len(name) > 10:
             data['jname'] = name
+    data.update(_gaia_ids(star))
     data.update(_star_catalog_fields(star))
     bibcodes = list(star.references.values_list('bibcode', flat=True))
     if bibcodes:

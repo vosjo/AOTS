@@ -241,72 +241,11 @@ def populate_system(star, star_pk):
         _store_csv_photometry(sobj, star)
 
     if check_vizier:
-        #   Download GAIA DR3 data
-        gaia_data = Vizier(
-            catalog='I/355/gaiadr3',
-            columns=['Plx', 'e_Plx', 'pmRA', 'e_pmRA', 'pmDE', 'e_pmDE'],
-        ).query_region(star["main_id"], radius=1 * u.arcsec)
+        #   Gaia DR4 from the ESA archive; a "Gaia DR3" alias from SIMBAD is
+        #   mapped to the DR4 source (stars.services.gaia_import).
+        from stars.services.gaia_import import import_gaia_for_star
 
-        #   Check if GAIA data is available for the source
-        if len(gaia_data) != 0:
-            #   Set data source
-            try:
-                dsgaia = ParameterSource.objects.get(
-                    name__exact='Gaia DR3',
-                    project=project,
-                )
-            except ParameterSource.DoesNotExist:
-                dsgaia = ParameterSource.objects.create(
-                    name='Gaia DR3',
-                    note='3nd Gaia data release',
-                    reference='https://doi.org/10.1051/0004-6361/202243940',
-                    project=project,
-                )
-
-            #   Set parallax
-            if (str(gaia_data[0]['Plx']) != '--' and
-                    str(gaia_data[0]['e_Plx']) != '--'):
-                parameter_io.create_measurement(
-                    star=sobj,
-                    parameter_source=dsgaia,
-                    name='parallax',
-                    component=0,
-                    value=gaia_data[0]['Plx'],
-                    error_l=gaia_data[0]['e_Plx'],
-                    error_u=gaia_data[0]['e_Plx'],
-                    unit='',
-                    run_after=False,
-                )
-
-            #   RA proper motion
-            if (str(gaia_data[0]['pmRA']) != '--' and
-                    str(gaia_data[0]['e_pmRA']) != '--'):
-                parameter_io.create_measurement(
-                    star=sobj,
-                    parameter_source=dsgaia,
-                    name='pmra',
-                    component=0,
-                    value=gaia_data[0]['pmRA'],
-                    error_l=gaia_data[0]['e_pmRA'],
-                    error_u=gaia_data[0]['e_pmRA'],
-                    unit='mas',
-                    run_after=False,
-                )
-
-            #   DEC proper motion
-            if (str(gaia_data[0]['pmDE']) != '--' and
-                    str(gaia_data[0]['e_pmDE']) != '--'):
-                parameter_io.create_measurement(
-                    star=sobj,
-                    parameter_source=dsgaia,
-                    name='pmdec',
-                    component=0,
-                    value=gaia_data[0]['pmDE'],
-                    error_l=gaia_data[0]['e_pmDE'],
-                    error_u=gaia_data[0]['e_pmDE'],
-                    unit='mas',
-                    run_after=False,
-                )
+        import_gaia_for_star(sobj)
     else:
         if (star['parallax'] is not None or
                 star['pmra_x'] is not None or

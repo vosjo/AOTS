@@ -682,7 +682,7 @@ async function fetchGaiaDr3() {
     await Promise.all([refetch(), refetchParams(), refetchSed()])
   } catch (e: unknown) {
     const err = e as { data?: { detail?: string }; message?: string }
-    paramGaiaError.value = err.data?.detail ?? err.message ?? 'Gaia DR3 fetch failed'
+    paramGaiaError.value = err.data?.detail ?? err.message ?? 'Gaia DR4 fetch failed'
   } finally {
     paramGaiaLoading.value = false
   }
@@ -937,7 +937,7 @@ watch(editableParams, (data) => {
                   v-else
                   class="w-3.5 h-3.5"
                 />
-                {{ paramGaiaLoading ? 'Fetching…' : 'Fetch Gaia DR3' }}
+                {{ paramGaiaLoading ? 'Fetching…' : 'Fetch Gaia DR4' }}
               </AppButton>
               <AppButton
                 variant="icon"
@@ -1294,7 +1294,7 @@ watch(editableParams, (data) => {
                   size="sm"
                   class="inline-flex items-center gap-1"
                   :disabled="photVizierLoading || photEdit"
-                  title="Fetches GALEX, SDSS, Pan-STARRS, 2MASS, WISE, APASS, SKYMAP from VizieR (Gaia via Fetch Gaia DR3)"
+                  title="Fetches GALEX, SDSS, Pan-STARRS, 2MASS, WISE, APASS, SKYMAP from VizieR (Gaia via Fetch Gaia DR4)"
                   @click="fetchPhotometryVizier"
                 >
                   <Loader2 v-if="photVizierLoading" class="w-3.5 h-3.5 animate-spin" />

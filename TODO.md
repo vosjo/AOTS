@@ -77,9 +77,36 @@ See [docs/architecture.md](docs/architecture.md) for domain models, service laye
 
 ## ASTRA interop
 
-**Later:**
+Open points, by priority (status 2026-12-03; Gaia DR4 is done, see docs/interoperability.md).
+
+**1 – soon**
+
+- [ ] Gaia DR4: verify the archive fetch live once the ESA archive accepts anonymous queries again (it answered HTTP 429 on 2026-12-03); check columns, DR3→DR4 links and magnitude errors against ASTRA for gam02 And.
+- [ ] Gaia DR4: proper DR4 zero points / effective wavelengths for `GAIA4.*` (`stars/photometry_bands.py` uses DR3's for the SED flux conversion).
+- [ ] Export: do not write the star's photometry as extra `photometry.points` when it came from ASTRA's `sedPoints` (gam02 And: 6 duplicates); export AOTS-native photometry as `sedPoints` (format 1.1) instead of the SED carrier model.
+- [ ] Export: declare package format 1.2 (AOTS writes 1.0 but already reads/keeps 1.1 and 1.2 fields).
+
+**2 – next**
+
+- [ ] Evolutionary track fits (format 1.2: star `trk`, `trackFits`): core/envelope/total mass, age, lifetime, age at He exhaustion, central He, EEP with errors as parameters and on the star page (needs a package with a track fit).
+- [ ] Gaia astrometry quality on the star page: parallax/proper-motion correlations (`plx_pmra_corr`, …, also fetched from DR4), TESS crowding (`tessCrowdsap`); RUWE is there.
+- [ ] Spectral fits: import `macro` (macroturbulence) as a parameter.
+- [ ] Literature: add/remove references in AOTS; fetch the SIMBAD bibliography for stars not from ASTRA (AOTS already queries SIMBAD for aliases).
+
+**3 – later**
 
 - [ ] Light curves: show magnitudes (`b_mag`/`b_merr`) as an alternative to flux where ASTRA has them (e.g. ATLAS of other stars; the gam02 And package has none), and ASTRA's quality flag (`b_qual`) besides the user flag (`USER_FLAG`, done)
+- [ ] Spectrum plot: error band for echelle spectra with separate orders (1-D spectra have it).
+- [ ] Instruments: map the package's `instruments` list to AOTS observatories (packages so far carry none).
+- [ ] Export AOTS-native kinematics and element abundances to ASTRA (ASTRA-origin data goes back through the originals already).
+- [ ] Dashboard: Toomre diagram from the kinematics parameters.
+- [ ] Gaia astrometric orbits (DR4 epoch astrometry): once ASTRA ships them in packages.
+- [ ] Star creation from a CSV: Gaia columns are stored as *Gaia DR3* / `GAIA3.*`; let the upload name the release.
+
+**Waiting for input**
+
+- [ ] ISIS photometry flags 2 and 8: meaning (asked the ASTRA developer). If 8 means "not this star", leave such points out of the star photometry (they stay in the SED plot as "flagged").
+- [ ] Element abundances: test with a real ASTRA package that has abundances.
 
 ## Other
 

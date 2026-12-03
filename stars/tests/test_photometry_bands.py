@@ -44,7 +44,7 @@ class PhotometryBandsTests(SimpleTestCase):
         self.assertEqual(len(CSV_MAG_BY_BAND), len(CSV_MAG_TO_BAND))
 
     def test_gaia_photometry_bands(self):
-        self.assertEqual(GAIA_PHOTOMETRY_BANDS, ('GAIA3.G', 'GAIA3.BP', 'GAIA3.RP'))
+        self.assertEqual(GAIA_PHOTOMETRY_BANDS, ('GAIA4.G', 'GAIA4.BP', 'GAIA4.RP'))
         for band_id in GAIA_PHOTOMETRY_BANDS:
             self.assertFalse(ALL_BANDS[band_id].vizier_fetch)
 

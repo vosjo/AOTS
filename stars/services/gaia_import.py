@@ -30,7 +30,8 @@ CONE_RADIUS_ARCSEC = 2.0
 
 ASTROMETRY_PARAMETERS = ('parallax', 'pmra', 'pmdec')
 DERIVED_PARAMETERS = ('mag', 'bp_rp', 'absolute_g_mag')
-ALL_GAIA_PARAMETER_NAMES = ASTROMETRY_PARAMETERS + DERIVED_PARAMETERS + ('ruwe',)
+CORRELATION_PARAMETERS = ('plx_pmra_corr', 'plx_pmdec_corr', 'pmra_pmdec_corr')
+ALL_GAIA_PARAMETER_NAMES = ASTROMETRY_PARAMETERS + DERIVED_PARAMETERS + ('ruwe',) + CORRELATION_PARAMETERS
 
 _DESIGNATION_RE = re.compile(r'^\s*Gaia\s+(E?DR\d)\s+(\d+)\s*$', re.IGNORECASE)
 
@@ -189,6 +190,7 @@ def store_gaia_values(
     pmra: tuple[float, float] | None = None,
     pmdec: tuple[float, float] | None = None,
     ruwe: float | None = None,
+    correlations: dict[str, float | None] | None = None,
     replace_existing: bool = True,
 ) -> tuple[list[str], list[str]]:
     """
@@ -219,6 +221,10 @@ def store_gaia_values(
     if ruwe is not None:
         _store_parameter(star, source, 'ruwe', ruwe, 0.0, '')
         fields_updated.append('ruwe')
+    for name, value in (correlations or {}).items():
+        if name in CORRELATION_PARAMETERS and value is not None:
+            _store_parameter(star, source, name, value, 0.0, '')
+            fields_updated.append(name)
 
     def band(name):
         return photometry.get(name) or (None, None)
@@ -338,6 +344,11 @@ def import_gaia_for_star(
         pmra=_astrometry(record.pmra, record.pmra_error),
         pmdec=_astrometry(record.pmdec, record.pmdec_error),
         ruwe=record.ruwe,
+        correlations={
+            'plx_pmra_corr': record.parallax_pmra_corr,
+            'plx_pmdec_corr': record.parallax_pmdec_corr,
+            'pmra_pmdec_corr': record.pmra_pmdec_corr,
+        },
         replace_existing=replace_existing,
     )
     set_gaia_identifiers(star, dr4=record.source_id, dr3=record.dr3_source_id)

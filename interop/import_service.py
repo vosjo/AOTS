@@ -245,7 +245,7 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
             if astra_star.get('photometry'):
                 keep(
                     InteropOriginal.KIND_PHOTOMETRY, astra_id, astra_star['photometry'],
-                    exclude=('lightcurves', 'lcFits', 'sedModels', 'points'),
+                    exclude=('lightcurves', 'lcFits', 'sedModels'),
                 )
 
             spectrum_map: dict[str, Spectrum] = {}
@@ -423,6 +423,8 @@ _SUMMARY_FIELDS = (
     ('he', 'e_he', 'he', 1, 'dex'),
     # Gaia RUWE travels with ASTRA's SED models (see _summary_values).
     ('ruwe', 'ruweErr', 'ruwe', 0, ''),
+    # TESS CROWDSAP: share of the TESS aperture flux that comes from the target.
+    ('tessCrowdsap', 'tessCrowdsapErr', 'tess_crowdsap', 0, ''),
     ('photIncl', 'photEIncl', 'incl', 0, 'deg'),
     ('sedMass1', 'sedEMass1', 'm', 1, 'solMass'),
     ('sedRadius1', 'sedERadius1', 'rad', 1, 'solRad'),
@@ -443,6 +445,44 @@ _SUMMARY_FIELDS = (
 )
 # Fields where 0 is a value, not ASTRA's "unset" (e.g. no halo membership).
 _ZERO_IS_VALUE = frozenset({'p_thin', 'p_thick', 'p_halo'})
+
+
+# ASTRA track-summary key (StarTrackSummary starKey) -> AOTS parameter, unit.
+_TRACK_QUANTITIES = {
+    'core_mass': ('m_core', 'solMass'),
+    'env_mass': ('m_env', 'solMass'),
+    'mass': ('m_track', 'solMass'),
+    'age': ('age', 'Myr'),
+    'age_max': ('age_max', 'Myr'),
+    'age_he0': ('age_he0', 'Myr'),
+    'he_c': ('y_c', ''),
+    'eep': ('eep', ''),
+}
+
+
+def _import_track_summary(star, source, astra_star: dict) -> None:
+    """
+    The adopted evolutionary-track fit (format 1.2 ``trk``: values as
+    [value, error, errorUp, errorDown]) as primary-component parameters. A
+    re-import replaces them; the fits themselves (``trackFits``) stay in the
+    star original and go back on export.
+    """
+    from analysis.models.default_values import TRACK_PARAMETERS
+
+    Parameter.objects.filter(
+        star=star, name__in=TRACK_PARAMETERS, parameter_source=source, analysis__isnull=True,
+    ).delete()
+    values = ((astra_star.get('trk') or {}).get('values')) or {}
+    for key, (name, unit) in _TRACK_QUANTITIES.items():
+        entry = list(values.get(key) or []) + [None] * 4
+        value = finite_astra_value(entry[0])
+        if value is None:
+            continue
+        err_l, err_u = err_bounds_from_astra(entry[1] or 0, entry[2], entry[3])
+        parameter_io.create_measurement(
+            star=star, name=name, component=1, value=value, error_l=err_l, error_u=err_u,
+            unit=unit, parameter_source=source, run_after=False,
+        )
 
 
 def _import_summary_abundances(star, source, astra_star: dict) -> None:
@@ -499,8 +539,11 @@ def _import_gaia_catalog(star, astra_star: dict) -> None:
 
     photometry = {'G': pair('gmag', 'e_gmag'), 'BP': pair('bp', 'e_bp'), 'RP': pair('rp', 'e_rp')}
     astrometry = {'parallax': pair('plx', 'e_plx'), 'pmra': pair('pmra', 'e_pmra'), 'pmdec': pair('pmdec', 'e_pmdec')}
+    correlations = {name: finite_astra_value(astra_star.get(name)) for name in ('plx_pmra_corr', 'plx_pmdec_corr', 'pmra_pmdec_corr')}
     if any(photometry.values()) or any(astrometry.values()):
-        store_gaia_values(star, release=astra_gaia_release(astra_star), photometry=photometry, **astrometry)
+        store_gaia_values(
+            star, release=astra_gaia_release(astra_star), photometry=photometry, correlations=correlations, **astrometry,
+        )
 
 
 def _summary_values(astra_star: dict) -> dict:
@@ -588,6 +631,7 @@ def _import_summary_parameters(project, star, astra_star: dict) -> None:
             run_after=False,
         )
     _import_summary_abundances(star, source, astra_star)
+    _import_track_summary(star, source, astra_star)
     _import_gaia_catalog(star, astra_star)
 
     # Also creates derived parameters these values enable (e.g. the companion

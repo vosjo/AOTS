@@ -34,6 +34,7 @@ PARAMETER_DECIMALS = {
     'z': 2,
     'mh': 2,
     'vmicro': 1,
+    'vmacro': 1,
     'vrot': 0,
     'he': 2,
     'rrel': 3,
@@ -41,6 +42,18 @@ PARAMETER_DECIMALS = {
     'ebv_sfd': 3,
     'logtheta': 2,
     'ruwe': 2,
+    'plx_pmra_corr': 3,
+    'plx_pmdec_corr': 3,
+    'pmra_pmdec_corr': 3,
+    'tess_crowdsap': 3,
+    'm_core': 3,
+    'm_env': 4,
+    'm_track': 3,
+    'age': 1,
+    'age_max': 1,
+    'age_he0': 1,
+    'y_c': 3,
+    'eep': 1,
     'delta_rv': 1,
     'logp': 1,
     'rv_mean': 1,
@@ -87,6 +100,7 @@ DEFAULT_PARAMETERS = {
     'z': 'dex',
     'mh': 'dex',            # overall metallicity [M/H] (ASTRA/SYNTHE "metal"), not [Fe/H]
     'vmicro': 'km/s',
+    'vmacro': 'km/s',       # macroturbulence (ASTRA "macro", ISIS zeta)
     'vrot': 'km/s',
     'dilution': '',
     'he': 'dex',            # log n(He)/n(H)
@@ -95,6 +109,19 @@ DEFAULT_PARAMETERS = {
     'ebv_sfd': 'mag',       # E(B-V) of the SFD dust map along the line of sight
     'logtheta': '',         # log angular diameter (SED fits)
     'ruwe': '',             # Gaia astrometric renormalised unit weight error
+    'plx_pmra_corr': '',    # Gaia correlation coefficients of the astrometric solution
+    'plx_pmdec_corr': '',
+    'pmra_pmdec_corr': '',
+    'tess_crowdsap': '',    # TESS CROWDSAP: fraction of the aperture flux from the target
+    # Evolutionary track fits (ASTRA format 1.2, star "trk"): masses, ages, central He, EEP.
+    'm_core': 'solMass',
+    'm_env': 'solMass',
+    'm_track': 'solMass',   # total mass from the tracks (kept apart from the SED mass "m")
+    'age': 'Myr',
+    'age_max': 'Myr',
+    'age_he0': 'Myr',
+    'y_c': '',
+    'eep': '',
     'delta_rv': 'km/s',     # RV range of the primary's measurements
     'logp': '',             # log false-alarm probability of a constant RV
     'rv_mean': 'km/s',      # mean RV of the primary's measurements
@@ -124,6 +151,7 @@ PARAMETER_ALIASES = {
     'mh': ['metal'],
     'vrot': ['vsini'],
     'vmicro': ['micro', 'xi'],
+    'vmacro': ['macro', 'zeta'],
 }
 
 #   Unit aliases
@@ -250,6 +278,7 @@ PARAMETER_ORDER = {
     'z': 14,
     'mh': 14,
     'vmicro': 15,
+    'vmacro': 15,
     'vrot': 16,
     'dilution': 17,
 }
@@ -259,6 +288,12 @@ PARAMETER_ORDER = {
 for _element in ELEMENTS:
     DEFAULT_PARAMETERS[_element.parameter] = 'dex'
     PARAMETER_DECIMALS[_element.parameter] = 2
+
+# Shown in the star page's evolutionary-tracks panel instead of the parameter table.
+TRACK_PARAMETERS = ('m_track', 'm_core', 'm_env', 'age', 'age_max', 'age_he0', 'y_c', 'eep')
+
+# Shown in the star page's data-quality panel instead of the parameter table.
+QUALITY_PARAMETERS = ('ruwe', 'plx_pmra_corr', 'plx_pmdec_corr', 'pmra_pmdec_corr', 'tess_crowdsap')
 
 # Shown in the star page's kinematics panel instead of the parameter table.
 KINEMATIC_PARAMETERS = (

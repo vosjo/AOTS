@@ -37,6 +37,7 @@ def _package() -> bytes:
                 'vsini': 45.0, 'vsiniErr': 5.0,
                 'he': -1.5, 'heErr': 0.1,
                 'metal': -0.3, 'metalErr': 0.1,
+                'macro': 12.0, 'macroErr': 2.0,
                 # Held fixed in the fit: no error, no measurement.
                 'micro': 0.0, 'microErr': 0.0,
                 'b_modelWl': bp.add_doubles(WL), 'b_modelFlux': bp.add_doubles([0.99] * len(WL)),
@@ -100,6 +101,10 @@ class AstraExtrasTests(TestCase):
         # ... and goes back to ASTRA unchanged.
         fit = read_astra_package(export_astra_package(self.project, [self.star.pk])).stars[0]['spectra'][0]['fits'][0]
         self.assertEqual((fit['micro'], fit['microErr'], fit['vsini']), (0.0, 0.0, 45.0))
+
+    def test_macroturbulence(self):
+        params = self._params(AnalysisCategory.SPECTRAL_FIT)
+        self.assertEqual((params['vmacro'].value, params['vmacro'].error_u, params['vmacro'].unit), (12.0, 2.0, 'km/s'))
 
     def test_metal_is_m_over_h_not_fe_over_h(self):
         params = self._params(AnalysisCategory.SPECTRAL_FIT)

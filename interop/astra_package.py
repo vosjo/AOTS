@@ -1,5 +1,5 @@
 """
-Read/write ASTRA .astra star packages (StarPackage v1.0).
+Read/write ASTRA .astra star packages (StarPackage v1.2).
 """
 
 from __future__ import annotations
@@ -15,7 +15,9 @@ from interop.blob_pool import BlobPool, BlobReader
 MAGIC = b'ASTRAPKG'
 HEADER_SIZE = 20
 VERSION_MAJOR = 1
-VERSION_MINOR = 0
+# 1.1: photometry.sedPoints, 1.2: evolutionary track fits (ASTRA StarPackage.h).
+# AOTS reads and keeps the newer fields; unknown ones survive through the originals.
+VERSION_MINOR = 2
 
 
 @dataclass

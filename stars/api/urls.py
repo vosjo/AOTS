@@ -4,6 +4,11 @@ from rest_framework import routers
 from .gaia_views import star_fetch_gaia_dr3, stars_fetch_gaia_dr3_bulk
 from .photometry_views import stars_fetch_photometry_vizier_bulk
 from .plots import star_abundance_plot, star_analysis_plots, star_sed_plot
+from .reference_views import (
+    star_reference_delete,
+    star_references_add,
+    star_references_fetch_simbad,
+)
 from .simbad_views import star_sync_simbad_identifiers, stars_sync_simbad_identifiers_bulk
 from .star_detail import star_detail_bootstrap, star_parameters_overview
 from .star_mutations import (
@@ -90,6 +95,9 @@ urlpatterns = [
         star_fetch_photometry_vizier,
         name='star-fetch-photometry-vizier',
     ),
+    path('stars/<int:pk>/references/', star_references_add, name='star-references-add'),
+    path('stars/<int:pk>/references/simbad/', star_references_fetch_simbad, name='star-references-simbad'),
+    path('stars/<int:pk>/references/<int:ref_pk>/', star_reference_delete, name='star-reference-delete'),
     path(
         'stars/<int:pk>/simbad/identifiers/',
         star_sync_simbad_identifiers,

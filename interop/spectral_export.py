@@ -20,6 +20,7 @@ _AOTS_PARAM_NAMES = {
     'metal': ('metal', 'mh'),
     'vsini': ('vsini', 'vrot'),
     'micro': ('micro', 'vmicro'),
+    'macro': ('macro', 'vmacro'),
 }
 
 # MODEL dataset -> ASTRA flux blob key; all share the wavelength grid of "model".

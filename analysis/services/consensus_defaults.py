@@ -17,6 +17,9 @@ CATALOG_ASTROMETRY_PARAMETERS = (
     'absolute_g_mag',
     'bp_rp',
     'ruwe',
+    'plx_pmra_corr',
+    'plx_pmdec_corr',
+    'pmra_pmdec_corr',
 )
 
 # Binary/system parameters from RV solutions.
@@ -26,7 +29,7 @@ RV_SYSTEM_PARAMETERS = ('p', 't0', 'e', 'omega', 'v0')
 RV_COMPONENT_PARAMETERS = ('k',)
 
 # Stellar parameters from spectral analyses.
-SPECTRAL_PARAMETERS = ('teff', 'logg', 'rad', 'z', 'mh', 'vmicro', 'vrot', 'dilution', 'he')
+SPECTRAL_PARAMETERS = ('teff', 'logg', 'rad', 'z', 'mh', 'vmicro', 'vmacro', 'vrot', 'dilution', 'he')
 
 # SED / photometric fit parameters.
 SED_PARAMETERS = ('ebv', 'L', 'd')

@@ -20,6 +20,8 @@ import AladinMap from '@/components/AladinMap.vue'
 import BokehPlot from '@/components/BokehPlot.vue'
 import StarAbundancesPanel, { type StarAbundances } from '@/components/StarAbundancesPanel.vue'
 import StarKinematicsPanel, { type StarKinematics } from '@/components/StarKinematicsPanel.vue'
+import StarQualityPanel, { type QualityRow } from '@/components/StarQualityPanel.vue'
+import StarTracksPanel, { type StarTracks } from '@/components/StarTracksPanel.vue'
 import StarReferencesPanel, { type StarReference } from '@/components/StarReferencesPanel.vue'
 import { api, formatApiError } from '@/api/client'
 import { useProjectStore } from '@/stores/project'
@@ -137,6 +139,8 @@ interface StarDetailPayload {
   }>
   identifiers: Array<{ pk: number; name: string; href: string }>
   kinematics: StarKinematics | null
+  quality: QualityRow[] | null
+  tracks: StarTracks | null
   abundances: StarAbundances | null
   references: StarReference[]
   stilism_url: string
@@ -1206,18 +1210,29 @@ watch(editableParams, (data) => {
         </div>
       </div>
 
-      <!-- Galactic kinematics and literature (ASTRA imports), side by side when wide. -->
+      <!-- Galactic kinematics, data quality and literature, side by side when wide. -->
       <div
-        v-if="detail.kinematics || detail.references?.length"
+        v-if="detail.kinematics || detail.quality || detail.tracks || detail.references?.length || canEdit"
         class="grid gap-3 xl:grid-cols-2"
       >
         <StarKinematicsPanel
           v-if="detail.kinematics"
           :kinematics="detail.kinematics"
         />
+        <StarQualityPanel
+          v-if="detail.quality"
+          :rows="detail.quality"
+        />
+        <StarTracksPanel
+          v-if="detail.tracks"
+          :tracks="detail.tracks"
+        />
         <StarReferencesPanel
-          v-if="detail.references?.length"
-          :references="detail.references"
+          v-if="detail.references?.length || canEdit"
+          :references="detail.references ?? []"
+          :star-id="Number(star.pk)"
+          :can-edit="canEdit"
+          @changed="refetch()"
         />
       </div>
 

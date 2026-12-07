@@ -104,7 +104,11 @@ class GaiaImportServiceTests(TestCase):
         self.assertIn(DR4_ID, result.message)
         source = ParameterSource.objects.get(project=self.project, name='Gaia DR4')
         params = {p.name: p for p in Parameter.objects.filter(star=self.star, parameter_source=source)}
-        self.assertEqual(set(params), {'parallax', 'pmra', 'pmdec', 'ruwe', 'mag', 'bp_rp', 'absolute_g_mag'})
+        self.assertEqual(set(params), {
+            'parallax', 'pmra', 'pmdec', 'ruwe', 'mag', 'bp_rp', 'absolute_g_mag',
+            'plx_pmra_corr', 'plx_pmdec_corr', 'pmra_pmdec_corr',
+        })
+        self.assertAlmostEqual(params['plx_pmdec_corr'].value, 0.3)
         self.assertAlmostEqual(params['bp_rp'].value, 1.0)
         bands = set(Photometry.objects.filter(star=self.star).values_list('band', flat=True))
         self.assertEqual(bands, {'GAIA4.G', 'GAIA4.BP', 'GAIA4.RP'})

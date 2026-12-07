@@ -106,3 +106,19 @@ class SedPhotometryTests(TestCase):
         self.assertEqual(astra_band_id('Gaia', 'G', 'I/345/gaia2'), 'GAIA2.G')
         self.assertEqual(astra_band_id('PS1', 'g'), 'PANSTAR.G')
         self.assertEqual(astra_band_id('Hipparcos', 'Hp'), 'HIPPARCOS.HP')
+
+
+class SedPointExportTests(TestCase):
+    def test_astra_sed_points_come_back_and_new_bands_are_added(self):
+        from interop.astra_package import read_astra_package
+        from interop.export_service import export_astra_package
+
+        project = Project.objects.create(name='SED export', description='')
+        import_astra_package(project, _package(observed=False))
+        star = Star.objects.get(project=project, name='SED Star')
+        star.photometry_set.create(band='WISE.W1', measurement=4.5, error=0.05, unit='mag', source='WISE')
+        photometry = read_astra_package(export_astra_package(project, [star.pk])).stars[0]['photometry']
+        self.assertEqual(photometry['points'], [])                 # ASTRA's own (empty) list, no duplicates
+        self.assertEqual(photometry['sedPoints'][:len(SED_POINTS)], SED_POINTS)
+        added = photometry['sedPoints'][len(SED_POINTS):]
+        self.assertEqual([(p['system'], p['passband'], p['mag']) for p in added], [('WISE', 'W1', 4.5)])

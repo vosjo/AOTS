@@ -452,7 +452,11 @@ def get_params(star_id, *, catalog_only=False):
     from django.db.models import Q
     from django.db.models.functions import Abs
 
-    from analysis.models.default_values import KINEMATIC_PARAMETERS
+    from analysis.models.default_values import (
+        KINEMATIC_PARAMETERS,
+        QUALITY_PARAMETERS,
+        TRACK_PARAMETERS,
+    )
     from analysis.models.elements import ABUNDANCE_PARAMETERS
     from analysis.models.parameter_source import ParameterSourceKind
     from analysis.services.parameter_consensus import (
@@ -484,7 +488,9 @@ def get_params(star_id, *, catalog_only=False):
             )
         # Kinematics and abundances have their own panels on the star page (stars.services).
         pNames = sorted(
-            name_qs.exclude(name__in=(*KINEMATIC_PARAMETERS, *ABUNDANCE_PARAMETERS))
+            name_qs.exclude(
+                name__in=(*KINEMATIC_PARAMETERS, *ABUNDANCE_PARAMETERS, *QUALITY_PARAMETERS, *TRACK_PARAMETERS),
+            )
             .values_list('name', flat=True).distinct(),
             key=analModels.parameter_order,
         )

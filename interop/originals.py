@@ -236,3 +236,18 @@ def rv_point_spectra(analysis) -> dict[str, int]:
         project=analysis.project, pk__in=spectrum_pks.values(),
     ).values_list('pk', flat=True))
     return {key: spectrum_pks[sid] for key, sid in by_key.items() if spectrum_pks.get(sid) in existing}
+
+
+def star_original_payload(star) -> dict:
+    """The ASTRA star object a star was imported from ({} for stars not from ASTRA)."""
+    from django.contrib.contenttypes.models import ContentType
+
+    from interop.models import InteropRecord
+
+    astra_id = InteropRecord.objects.filter(
+        source=InteropRecord.SOURCE_ASTRA,
+        content_type=ContentType.objects.get_for_model(star),
+        object_id=star.pk,
+    ).values_list('external_id', flat=True).first()
+    original = load_original(star.project, InteropOriginal.KIND_STAR, astra_id)
+    return original.payload if original is not None else {}

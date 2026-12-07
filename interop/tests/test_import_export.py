@@ -8,6 +8,7 @@ from interop.export_service import export_astra_package
 from interop.import_service import import_astra_package
 from interop.models import InteropRecord
 from stars.models import Project, Star
+from stars.photometry_bands import BAND_WAVELENGTHS
 from stars.services import star_io
 
 
@@ -160,18 +161,17 @@ class ImportExportTests(TestCase):
         self.assertAlmostEqual(star_json['rp'], 11.5)
         self.assertAlmostEqual(star_json['bp_rp'], 1.5)
         self.assertTrue(star_json['hasGaia'])
-        points = star_json['photometry']['points']
-        sed_models = star_json['photometry']['sedModels']
-        self.assertEqual(len(points), 3)
-        carrier = next(m for m in sed_models if m['id'].endswith('-photometry'))
-        self.assertEqual(len(carrier['observed']), 3)
-        g_obs = next(p for p in carrier['observed'] if p['passband'] == 'GAIA3.G')
-        self.assertAlmostEqual(g_obs['mag'], 12.5)
-        self.assertEqual(g_obs['system'], 'Gaia DR3')
-        self.assertGreater(g_obs.get('l', 0), 0)
-        g_point = next(p for p in points if p['filter'] == 'GAIA3.G')
-        self.assertEqual(g_point['wl'], photo.wavelength)
-        self.assertEqual(g_point['instrument'], 'Gaia DR3')
+        photometry = star_json['photometry']
+        # Format 1.1: SED photometry as sedPoints, in ASTRA's system/passband names;
+        # no duplicate general points and no carrier SED model any more.
+        self.assertNotIn('points', photometry)
+        self.assertFalse(any(m['id'].endswith('-photometry') for m in photometry.get('sedModels') or []))
+        sed_points = {p['passband']: p for p in photometry['sedPoints']}
+        self.assertEqual(set(sed_points), {'G', 'GBP', 'GRP'})
+        g_point = sed_points['G']
+        self.assertEqual((g_point['system'], g_point['vizier'], g_point['type']), ('Gaia', 'I/355/gaiadr3', 'magnitude'))
+        self.assertAlmostEqual(g_point['mag'], 12.5)
+        self.assertEqual(g_point['l'], photo.wavelength or BAND_WAVELENGTHS['GAIA3.G'])
 
     def test_export_lightcurve_astra_time_columns(self):
         import os

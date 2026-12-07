@@ -76,3 +76,14 @@ class VizierColumnResolutionTests(SimpleTestCase):
     def test_vizier_mag_err_missing_column_returns_none(self):
         table = Table({'Bmag': [12.3], 'e_Bmag': [0.1]})
         self.assertIsNone(_vizier_mag_err(table, "g'mag", "e_g'mag"))
+
+
+class GaiaDr4ZeroPointTests(SimpleTestCase):
+    def test_vega_flux_from_dr4_table(self):
+        # c_lambda * 10**(0.4 * ZP_Vega), W m^-2 nm^-1 -> erg s^-1 cm^-2 A^-1 (x100)
+        for band, (zp, c_lambda) in {
+            'GAIA4.G': (25.6273, 1.45374e-21),
+            'GAIA4.BP': (25.3373, 3.08514e-21),
+            'GAIA4.RP': (24.7747, 1.59466e-21),
+        }.items():
+            self.assertAlmostEqual(ALL_BANDS[band].zeropoint / (c_lambda * 10 ** (0.4 * zp) * 100), 1.0, places=4)

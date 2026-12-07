@@ -16,7 +16,9 @@ from stars.auxil import get_params
 from stars.models import Star
 from stars.services.abundances import star_abundances
 from stars.services.kinematics import star_kinematics
-from stars.services.references import describe_bibcode
+from stars.services.quality import star_quality
+from stars.services.references import reference_payload
+from stars.services.tracks import star_tracks
 
 
 def _param_display(value: str) -> str:
@@ -209,14 +211,10 @@ def build_star_detail_payload(star, request=None):
             many=True,
         ).data,
         'kinematics': star_kinematics(star),
+        'quality': star_quality(star),
+        'tracks': star_tracks(star),
         'abundances': star_abundances(star),
-        'references': [
-            dict(
-                describe_bibcode(ref.bibcode),
-                pk=ref.pk, bibcode=ref.bibcode, url=ref.ads_url, source=ref.source,
-            )
-            for ref in star.references.all()
-        ],
+        'references': [reference_payload(ref) for ref in star.references.all()],
         'stilism_url': (
             f'https://stilism.obspm.fr/reddening?frame=icrs&vlong={ra}&ulong=deg'
             f'&vlat={dec}&ulat=deg'

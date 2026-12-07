@@ -977,7 +977,7 @@ watch(editableParams, (data) => {
           <!-- One table per component (System, Primary, Secondary), side by side when wide. -->
           <div
             v-else-if="paramOverview && hasParamRows"
-            class="grid items-start gap-x-4 gap-y-3 lg:grid-cols-2 2xl:grid-cols-3"
+            class="grid items-start gap-x-4 gap-y-3 lg:grid-cols-2 2xl:grid-cols-3 max-h-[28rem] overflow-y-auto pr-1"
           >
             <table
               v-for="comp in paramOverview.components"
@@ -1210,9 +1210,9 @@ watch(editableParams, (data) => {
         </div>
       </div>
 
-      <!-- Galactic kinematics, data quality and literature, side by side when wide. -->
+      <!-- Galactic kinematics, data quality and evolutionary tracks, side by side when wide. -->
       <div
-        v-if="detail.kinematics || detail.quality || detail.tracks || detail.references?.length || canEdit"
+        v-if="detail.kinematics || detail.quality || detail.tracks"
         class="grid gap-3 xl:grid-cols-2"
       >
         <StarKinematicsPanel
@@ -1226,13 +1226,6 @@ watch(editableParams, (data) => {
         <StarTracksPanel
           v-if="detail.tracks"
           :tracks="detail.tracks"
-        />
-        <StarReferencesPanel
-          v-if="detail.references?.length || canEdit"
-          :references="detail.references ?? []"
-          :star-id="Number(star.pk)"
-          :can-edit="canEdit"
-          @changed="refetch()"
         />
       </div>
 
@@ -1598,6 +1591,15 @@ watch(editableParams, (data) => {
           </div>
         </article>
       </section>
+
+      <!-- Literature last: useful, but the least important part of the page. -->
+      <StarReferencesPanel
+        v-if="detail.references?.length || canEdit"
+        :references="detail.references ?? []"
+        :star-id="Number(star.pk)"
+        :can-edit="canEdit"
+        @changed="refetch()"
+      />
     </div>
 
     <dialog

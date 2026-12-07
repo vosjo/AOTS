@@ -148,9 +148,10 @@ function removeReference(pk: number) {
         Add
       </AppButton>
     </form>
+    <!-- Two columns, newest first (row by row); long lists scroll inside the card. -->
     <ul
       v-if="references.length"
-      class="max-h-56 overflow-y-auto pr-1 text-xs space-y-0.5"
+      class="grid gap-x-8 gap-y-0.5 md:grid-cols-2 max-h-96 overflow-y-auto pr-1 text-xs"
     >
       <li
         v-for="item in shown"
@@ -179,7 +180,7 @@ function removeReference(pk: number) {
       </li>
       <li
         v-if="!shown.length"
-        class="text-aots-muted"
+        class="text-aots-muted md:col-span-2"
       >
         No match
       </li>

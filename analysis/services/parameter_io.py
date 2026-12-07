@@ -99,6 +99,8 @@ def create_measurement(
     error_u=0.0,
     unit='',
     valid=True,
+    fixed=False,
+    limit=0,
     average=False,
     analysis=None,
     parameter_source=None,
@@ -113,6 +115,8 @@ def create_measurement(
         error_u=error_u,
         unit=unit,
         valid=valid,
+        fixed=fixed,
+        limit=limit,
         average=average,
         analysis=analysis,
         parameter_source=parameter_source,
@@ -153,6 +157,8 @@ def replace_measurement(param, run_after=True, **fields) -> Parameter:
         'error_l': param.error_l,
         'error_u': param.error_u,
         'valid': param.valid,
+        'fixed': param.fixed,
+        'limit': param.limit,
         'average': param.average,
     }
     defaults.update(fields)

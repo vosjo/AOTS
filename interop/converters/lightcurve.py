@@ -11,6 +11,9 @@ from astropy.io import fits
 from interop.blob_pool import BlobReader
 from interop.lc_time import bjd_to_native_time
 
+# FITS column of user-flagged points (1 = flagged), read by fits_io.read_lightcurve_flags.
+USER_FLAG_COLUMN = 'USER_FLAG'
+
 
 def lightcurve_filter_groups(lc_obj: dict, reader: BlobReader) -> list[tuple[str, np.ndarray | None]]:
     """
@@ -65,6 +68,12 @@ def write_lightcurve_fits(
     ]
     if len(ferr) == len(flux):
         cols.append(fits.Column(name='PDCSAP_FLUX_ERR', format='D', array=ferr))
+    # Points the ASTRA user flagged (excluded from fits); written only when used.
+    uflag = np.frombuffer(reader.get_bytes(lc_obj.get('b_uflag', -1)), dtype=np.uint8)
+    if indices is not None and len(uflag):
+        uflag = uflag[indices]
+    if len(uflag) == len(flux) and uflag.any():
+        cols.append(fits.Column(name=USER_FLAG_COLUMN, format='B', array=(uflag > 0).astype(np.uint8)))
     hdu = fits.BinTableHDU.from_columns(cols)
     primary = fits.PrimaryHDU()
     # Light curve ingestion matches the star by RA/DEC and finds duplicates by

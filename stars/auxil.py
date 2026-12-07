@@ -241,72 +241,11 @@ def populate_system(star, star_pk):
         _store_csv_photometry(sobj, star)
 
     if check_vizier:
-        #   Download GAIA DR3 data
-        gaia_data = Vizier(
-            catalog='I/355/gaiadr3',
-            columns=['Plx', 'e_Plx', 'pmRA', 'e_pmRA', 'pmDE', 'e_pmDE'],
-        ).query_region(star["main_id"], radius=1 * u.arcsec)
+        #   Gaia DR4 from the ESA archive; a "Gaia DR3" alias from SIMBAD is
+        #   mapped to the DR4 source (stars.services.gaia_import).
+        from stars.services.gaia_import import import_gaia_for_star
 
-        #   Check if GAIA data is available for the source
-        if len(gaia_data) != 0:
-            #   Set data source
-            try:
-                dsgaia = ParameterSource.objects.get(
-                    name__exact='Gaia DR3',
-                    project=project,
-                )
-            except ParameterSource.DoesNotExist:
-                dsgaia = ParameterSource.objects.create(
-                    name='Gaia DR3',
-                    note='3nd Gaia data release',
-                    reference='https://doi.org/10.1051/0004-6361/202243940',
-                    project=project,
-                )
-
-            #   Set parallax
-            if (str(gaia_data[0]['Plx']) != '--' and
-                    str(gaia_data[0]['e_Plx']) != '--'):
-                parameter_io.create_measurement(
-                    star=sobj,
-                    parameter_source=dsgaia,
-                    name='parallax',
-                    component=0,
-                    value=gaia_data[0]['Plx'],
-                    error_l=gaia_data[0]['e_Plx'],
-                    error_u=gaia_data[0]['e_Plx'],
-                    unit='',
-                    run_after=False,
-                )
-
-            #   RA proper motion
-            if (str(gaia_data[0]['pmRA']) != '--' and
-                    str(gaia_data[0]['e_pmRA']) != '--'):
-                parameter_io.create_measurement(
-                    star=sobj,
-                    parameter_source=dsgaia,
-                    name='pmra',
-                    component=0,
-                    value=gaia_data[0]['pmRA'],
-                    error_l=gaia_data[0]['e_pmRA'],
-                    error_u=gaia_data[0]['e_pmRA'],
-                    unit='mas',
-                    run_after=False,
-                )
-
-            #   DEC proper motion
-            if (str(gaia_data[0]['pmDE']) != '--' and
-                    str(gaia_data[0]['e_pmDE']) != '--'):
-                parameter_io.create_measurement(
-                    star=sobj,
-                    parameter_source=dsgaia,
-                    name='pmdec',
-                    component=0,
-                    value=gaia_data[0]['pmDE'],
-                    error_l=gaia_data[0]['e_pmDE'],
-                    error_u=gaia_data[0]['e_pmDE'],
-                    unit='mas',
-                    run_after=False,
-                )
+        import_gaia_for_star(sobj)
     else:
         if (star['parallax'] is not None or
                 star['pmra_x'] is not None or
@@ -511,7 +450,14 @@ def _parameter_provenance_label(param) -> str:
 #   Get all parameters for the parameter overview
 def get_params(star_id, *, catalog_only=False):
     from django.db.models import Q
+    from django.db.models.functions import Abs
 
+    from analysis.models.default_values import (
+        KINEMATIC_PARAMETERS,
+        QUALITY_PARAMETERS,
+        TRACK_PARAMETERS,
+    )
+    from analysis.models.elements import ABUNDANCE_PARAMETERS
     from analysis.models.parameter_source import ParameterSourceKind
     from analysis.services.parameter_consensus import (
         consensus_provenance_display,
@@ -540,8 +486,12 @@ def get_params(star_id, *, catalog_only=False):
                 Q(analysis__isnull=False)
                 | Q(parameter_source__kind=ParameterSourceKind.CATALOG),
             )
+        # Kinematics and abundances have their own panels on the star page (stars.services).
         pNames = sorted(
-            name_qs.values_list('name', flat=True).distinct(),
+            name_qs.exclude(
+                name__in=(*KINEMATIC_PARAMETERS, *ABUNDANCE_PARAMETERS, *QUALITY_PARAMETERS, *TRACK_PARAMETERS),
+            )
+            .values_list('name', flat=True).distinct(),
             key=analModels.parameter_order,
         )
 
@@ -549,7 +499,12 @@ def get_params(star_id, *, catalog_only=False):
         for name in pNames:
             consensus = get_consensus_parameter(star, name, comp)
             result = resolve(star, name, comp)
-            pinfo = name_qs.filter(name__exact=name).first()
+            # Prefer a measurement over a value held fixed in a fit.
+            pinfo = (
+                name_qs.filter(name__exact=name)
+                .order_by('fixed', Abs('limit'), 'pk')
+                .first()
+            )
 
             if consensus:
                 display_value = _parameter_display_value(consensus)
@@ -573,6 +528,20 @@ def get_params(star_id, *, catalog_only=False):
                 for param in list_other_measurements(
                     star, name, comp, catalog_only=catalog_only,
                 )
+            ]
+            # Values held fixed in fits and limits never enter the consensus; list them marked.
+            shown_pk = pinfo.pk if pinfo is not None and not (consensus or result) else None
+            others += [
+                {
+                    'parameter_id': param.pk,
+                    'value': _parameter_display_value(param),
+                    'provenance': provenance_label_for_parameter(param),
+                }
+                for param in (name_qs if catalog_only else base_qs).filter(name__exact=name)
+                .filter(Q(fixed=True) | ~Q(limit=0))
+                .exclude(pk=shown_pk)
+                .select_related('parameter_source', 'analysis')
+                .order_by('pk')
             ]
 
             params.append({

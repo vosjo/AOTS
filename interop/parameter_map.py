@@ -17,8 +17,7 @@ ASTRA_TO_AOTS = {
     'ecc': ('e', 0),
     'rvEcc': ('e', 0),
     'omega': ('omega', 0),
-    'rvPhi': ('omega', 0),
-    'metal': ('z', 0),
+    'metal': ('mh', 0),   # [M/H], not [Fe/H]
     'teff': ('teff', 1),
     'logg': ('logg', 1),
     'q': ('q', 0),

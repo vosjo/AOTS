@@ -57,3 +57,32 @@ class LightcurvePlotTests(TestCase):
         for renderer in time_fig.renderers:
             y = np.asarray(renderer.data_source.data['y'], dtype=float)
             self.assertAlmostEqual(float(np.nanmedian(y)), 1.0, places=2)
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp(prefix='aots-test-media-'))
+class LightcurveUserFlagTests(TestCase):
+    def setUp(self):
+        bp = BlobPool()
+        curve = _curve(bp, 50, 2459000.0, 20.0)
+        flags = np.zeros(50, dtype=np.uint8)
+        flags[10:15] = 1
+        curve['b_uflag'] = bp.add_bytes(flags.tobytes())
+        star = {
+            'id': 'flag-star', 'alias': 'Flag Star', 'ra': 30.0, 'dec': 42.0, 'spectra': [],
+            'photometry': {'lightcurves': {'TESS': curve}},
+        }
+        project = Project.objects.create(name='LC flags', description='')
+        import_astra_package(project, write_astra_package([star], blob_pool=bp))
+        self.lc = LightCurve.objects.get(project=project, instrument='TESS')
+
+    def test_flagged_points_are_a_separate_hollow_series(self):
+        time_fig, phase_fig = plot_lightcurve(self.lc.pk, period=0.1, binsize=0.05)
+        for fig, n_flagged in ((time_fig, 5), (phase_fig, 10)):
+            self.assertEqual([i.label['value'] for i in fig.legend[0].items], ['Light curve', 'Light curve flagged'])
+            hollow = [
+                r for r in fig.renderers
+                if isinstance(r, GlyphRenderer) and getattr(r.glyph, 'fill_alpha', 1) == 0
+            ]
+            self.assertEqual(len(hollow[0].data_source.data['x']), n_flagged)
+        main = next(r for r in time_fig.renderers if isinstance(r, GlyphRenderer) and r.glyph.fill_alpha != 0)
+        self.assertEqual(len(main.data_source.data['x']), 45)

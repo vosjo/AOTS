@@ -1,5 +1,6 @@
 import numpy as np
 
+from analysis.models.elements import ELEMENTS
 from analysis.parameter_aliases import STORED_PARAMETER_ALIASES, stored_parameter_lookup_names
 
 # -- Method related constants
@@ -31,8 +32,40 @@ PARAMETER_DECIMALS = {
     'rad': 2,
     'ebv': 3,
     'z': 2,
+    'mh': 2,
     'vmicro': 1,
+    'vmacro': 1,
     'vrot': 0,
+    'he': 2,
+    'rrel': 3,
+    'vscale': 1,
+    'ebv_sfd': 3,
+    'logtheta': 2,
+    'ruwe': 2,
+    'plx_pmra_corr': 3,
+    'plx_pmdec_corr': 3,
+    'pmra_pmdec_corr': 3,
+    'tess_crowdsap': 3,
+    'm_core': 3,
+    'm_env': 4,
+    'm_track': 3,
+    'age': 1,
+    'age_max': 1,
+    'age_he0': 1,
+    'y_c': 3,
+    'eep': 1,
+    'delta_rv': 1,
+    'logp': 1,
+    'rv_mean': 1,
+    'gal_u': 1,
+    'gal_v': 1,
+    'gal_w': 1,
+    'gal_x': 3,
+    'gal_y': 3,
+    'gal_z': 3,
+    'p_thin': 2,
+    'p_thick': 2,
+    'p_halo': 2,
     'dilution': 2,
     'p': 3,
     't0': 3,
@@ -65,9 +98,46 @@ DEFAULT_PARAMETERS = {
     'teff': 'K',
     'logg': 'dex',
     'z': 'dex',
+    'mh': 'dex',            # overall metallicity [M/H] (ASTRA/SYNTHE "metal"), not [Fe/H]
     'vmicro': 'km/s',
+    'vmacro': 'km/s',       # macroturbulence (ASTRA "macro", ISIS zeta)
     'vrot': 'km/s',
     'dilution': '',
+    'he': 'dex',            # log n(He)/n(H)
+    'rrel': '',             # radius relative to the semi-major axis, R/a (LC fits)
+    'vscale': 'km/s',       # light-curve velocity scale K1 + K2
+    'ebv_sfd': 'mag',       # E(B-V) of the SFD dust map along the line of sight
+    'logtheta': '',         # log angular diameter (SED fits)
+    'ruwe': '',             # Gaia astrometric renormalised unit weight error
+    'plx_pmra_corr': '',    # Gaia correlation coefficients of the astrometric solution
+    'plx_pmdec_corr': '',
+    'pmra_pmdec_corr': '',
+    'tess_crowdsap': '',    # TESS CROWDSAP: fraction of the aperture flux from the target
+    # Evolutionary track fits (ASTRA format 1.2, star "trk"): masses, ages, central He, EEP.
+    'm_core': 'solMass',
+    'm_env': 'solMass',
+    'm_track': 'solMass',   # total mass from the tracks (kept apart from the SED mass "m")
+    'age': 'Myr',
+    'age_max': 'Myr',
+    'age_he0': 'Myr',
+    'y_c': '',
+    'eep': '',
+    'delta_rv': 'km/s',     # RV range of the primary's measurements
+    'logp': '',             # log false-alarm probability of a constant RV
+    'rv_mean': 'km/s',      # mean RV of the primary's measurements
+    # Galactic kinematics (ASTRA): heliocentric UVW, U towards the Galactic
+    # centre, no LSR correction (Johnson & Soderblom 1987); galactocentric
+    # right-handed XYZ with the Sun at X ~ -8.4 kpc; population probabilities.
+    # Prefixed: names are matched case-insensitively, a bare "Z" would be "z".
+    'gal_u': 'km/s',
+    'gal_v': 'km/s',
+    'gal_w': 'km/s',
+    'gal_x': 'kpc',
+    'gal_y': 'kpc',
+    'gal_z': 'kpc',
+    'p_thin': '',
+    'p_thick': '',
+    'p_halo': '',
 }
 
 #   Parameter aliases
@@ -78,6 +148,10 @@ PARAMETER_ALIASES = {
     't0': ['t'],
     'logg': ['log_g'],
     'z': ['met'],
+    'mh': ['metal'],
+    'vrot': ['vsini'],
+    'vmicro': ['micro', 'xi'],
+    'vmacro': ['macro', 'zeta'],
 }
 
 #   Unit aliases
@@ -160,6 +234,11 @@ def rounding_error(error_l, error_u):
     return min(errors) if errors else None
 
 
+# Shown instead of an error for parameters held fixed in a fit, and for limits.
+FIXED_ERROR_DISPLAY = 'fixed'
+LIMIT_ERROR_DISPLAY = {-1: 'upper limit', 1: 'lower limit'}
+
+
 def format_errors(error_l, error_u, name=None):
     """'± e' for (nearly) symmetric errors, else '+u/−l', rounded to the smaller error."""
     err = rounding_error(error_l, error_u)
@@ -168,8 +247,15 @@ def format_errors(error_l, error_u, name=None):
     return f'+{round_value(error_u or 0, name, err)}/−{round_value(error_l or 0, name, err)}'
 
 
-def format_value_with_errors(value, error_l, error_u, name=None):
-    """'v ± e' or 'v +u/−l' (see format_errors)."""
+def format_value_with_errors(value, error_l, error_u, name=None, *, fixed=False, limit=0):
+    """
+    'v ± e' or 'v +u/−l' (see format_errors); 'v (fixed)' for a value held
+    fixed in a fit; '< v' / '> v' for an upper / lower limit.
+    """
+    if limit:
+        return f'{"<" if limit < 0 else ">"} {round_value(value, name, rounding_error(error_l, error_u))}'
+    if fixed:
+        return f'{round_value(value, name)} ({FIXED_ERROR_DISPLAY})'
     rounded = round_value(value, name, rounding_error(error_l, error_u))
     return f'{rounded} {format_errors(error_l, error_u, name)}'
 
@@ -190,10 +276,29 @@ PARAMETER_ORDER = {
     'm': 12,
     'ebv': 13,
     'z': 14,
+    'mh': 14,
     'vmicro': 15,
+    'vmacro': 15,
     'vrot': 16,
     'dilution': 17,
 }
+
+
+# Element abundances (log n(X)/n_total, GAEL convention; analysis.models.elements).
+for _element in ELEMENTS:
+    DEFAULT_PARAMETERS[_element.parameter] = 'dex'
+    PARAMETER_DECIMALS[_element.parameter] = 2
+
+# Shown in the star page's evolutionary-tracks panel instead of the parameter table.
+TRACK_PARAMETERS = ('m_track', 'm_core', 'm_env', 'age', 'age_max', 'age_he0', 'y_c', 'eep')
+
+# Shown in the star page's data-quality panel instead of the parameter table.
+QUALITY_PARAMETERS = ('ruwe', 'plx_pmra_corr', 'plx_pmdec_corr', 'pmra_pmdec_corr', 'tess_crowdsap')
+
+# Shown in the star page's kinematics panel instead of the parameter table.
+KINEMATIC_PARAMETERS = (
+    'gal_u', 'gal_v', 'gal_w', 'gal_x', 'gal_y', 'gal_z', 'p_thin', 'p_thick', 'p_halo',
+)
 
 
 def parameter_order(name):

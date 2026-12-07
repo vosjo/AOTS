@@ -14,6 +14,7 @@ from analysis.models.default_values import (
     canonical_parameter_base,
     split_parameter_name,
 )
+from analysis.models.elements import ELEMENTS
 
 # Base parameter names (keys in DEFAULT_PARAMETERS use k1/v01 aliases; lookup uses
 # normalized names after split_parameter_name).
@@ -33,9 +34,41 @@ PARAMETER_DISPLAY: dict[str, str] = {
     'teff': 'Effective temperature T_eff',
     'logg': 'Surface gravity log g',
     'z': 'Metallicity [Fe/H]',
+    'mh': 'Metallicity [M/H]',
     'vmicro': 'Microturbulent velocity v_micro',
+    'vmacro': 'Macroturbulent velocity v_macro',
     'vrot': 'Rotational velocity v sin i',
     'dilution': 'Light dilution factor',
+    'he': 'Helium abundance log n(He)/n(H)',
+    'rrel': 'Relative radius R/a',
+    'vscale': 'Velocity scale K₁+K₂',
+    'ebv_sfd': 'Map reddening E(B-V) (SFD)',
+    'logtheta': 'Angular diameter log θ',
+    'ruwe': 'Gaia RUWE',
+    'plx_pmra_corr': 'Correlation parallax–pmRA',
+    'plx_pmdec_corr': 'Correlation parallax–pmDec',
+    'pmra_pmdec_corr': 'Correlation pmRA–pmDec',
+    'tess_crowdsap': 'TESS crowding (CROWDSAP)',
+    'm_core': 'Core mass (tracks)',
+    'm_env': 'Envelope mass (tracks)',
+    'm_track': 'Mass (tracks)',
+    'age': 'Age (tracks)',
+    'age_max': 'Lifetime (tracks)',
+    'age_he0': 'Age at core-He exhaustion (tracks)',
+    'y_c': 'Central helium mass fraction Y_c',
+    'eep': 'Equivalent evolutionary point (EEP)',
+    'delta_rv': 'RV range ΔRV',
+    'logp': 'RV variability log p',
+    'rv_mean': 'Mean RV',
+    'gal_u': 'Galactic velocity U',
+    'gal_v': 'Galactic velocity V',
+    'gal_w': 'Galactic velocity W',
+    'gal_x': 'Galactic position X',
+    'gal_y': 'Galactic position Y',
+    'gal_z': 'Galactic position Z',
+    'p_thin': 'Thin disk probability',
+    'p_thick': 'Thick disk probability',
+    'p_halo': 'Halo probability',
     # Project-average parameters outside DEFAULT_PARAMETERS
     'parallax': 'Parallax',
     'pmdec': 'Proper motion (Dec.)',
@@ -45,6 +78,10 @@ PARAMETER_DISPLAY: dict[str, str] = {
     'mag': 'G-Band Magnitude',
     'bp_rp': 'BP-RP Color',
 }
+
+# Element abundances: log n(X)/n_total (GAEL convention; analysis.models.elements).
+for _element in ELEMENTS:
+    PARAMETER_DISPLAY[_element.parameter] = f'Abundance log n({_element.display})/n_total'
 
 # HRD dashboard column keys (dash/plotting.py); aligned with DB cname where possible.
 HRD_AXIS_PARAMETERS: tuple[str, ...] = (
@@ -83,6 +120,8 @@ UNIT_DISPLAY: dict[str, str] = {
     'Msol': 'M☉',
     'solMass': 'M☉',
     'pc': 'pc',
+    'kpc': 'kpc',
+    'Myr': 'Myr',
     'mag': 'mag',
     'K': 'K',
     'deg': '°',
@@ -261,6 +300,7 @@ PLOTTER_GROUP_STELLAR = 'Stellar parameters'
 
 ORBIT_PARAMETER_BASES = frozenset({
     'p', 't0', 'e', 'omega', 'incl', 'k', 'v0', 'q', 'msini', 'asini', 'mmin', 'mcomp', 'mdyn', 'a',
+    'vscale', 'delta_rv', 'logp', 'rv_mean',
 })
 
 ASTROMETRY_PARAMETER_BASES = frozenset({

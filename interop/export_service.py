@@ -52,24 +52,44 @@ def _external_id(obj, source=InteropRecord.SOURCE_ASTRA) -> str:
     return str(uuid.uuid4())
 
 
-_GAIA_BAND_ASTRA = {
-    'GAIA3.G': ('gmag', 'e_gmag'),
-    'GAIA3.BP': ('bp', 'e_bp'),
-    'GAIA3.RP': ('rp', 'e_rp'),
+# ASTRA star fields of the Gaia bands (per release: GAIA4.G, GAIA3.G, ...).
+_GAIA_FIELD_ASTRA = {
+    'G': ('gmag', 'e_gmag'),
+    'BP': ('bp', 'e_bp'),
+    'RP': ('rp', 'e_rp'),
 }
+_GAIA_BAND_ASTRA = {f'GAIA{n}.{band}': keys for n in (3, 4) for band, keys in _GAIA_FIELD_ASTRA.items()}
 
 _ASTRA_PARAMETERS = (
     ('parallax', 'plx', 'e_plx'),
     ('pmra', 'pmra', 'e_pmra'),
     ('pmdec', 'pmdec', 'e_pmdec'),
+    ('plx_pmra_corr', 'plx_pmra_corr', None),
+    ('plx_pmdec_corr', 'plx_pmdec_corr', None),
+    ('pmra_pmdec_corr', 'pmra_pmdec_corr', None),
 )
+
+
+def _gaia_release_of(star: Star) -> str:
+    """DR4 when the star has DR4 Gaia data or a DR4 id, else DR3."""
+    from stars.services.gaia_import import gaia_band, star_gaia_ids
+
+    if star_gaia_ids(star).get('DR4') or Photometry.objects.filter(star=star, band=gaia_band('DR4', 'G')).exists():
+        return 'DR4'
+    return 'DR3'
 
 
 def _star_catalog_fields(star: Star) -> dict:
     """Map AOTS Gaia photometry/parameters to ASTRA star summary fields (CMD, summary panel)."""
+    from stars.services.gaia_import import gaia_band
+
     data: dict = {}
-    for band, (mag_key, err_key) in _GAIA_BAND_ASTRA.items():
-        photo = Photometry.objects.filter(star=star, band=band).first()
+    release = _gaia_release_of(star)
+    for band, (mag_key, err_key) in _GAIA_FIELD_ASTRA.items():
+        photo = (
+            Photometry.objects.filter(star=star, band=gaia_band(release, band)).first()
+            or Photometry.objects.filter(star=star, band__in=[gaia_band(r, band) for r in ('DR4', 'DR3')]).first()
+        )
         if photo is None:
             continue
         data[mag_key] = photo.measurement
@@ -78,14 +98,33 @@ def _star_catalog_fields(star: Star) -> dict:
     if 'bp' in data and 'rp' in data:
         data.setdefault('bp_rp', data['bp'] - data['rp'])
     for pname, value_key, err_key in _ASTRA_PARAMETERS:
-        param = get_consensus_parameter(star=star, name=pname, component=1)
+        # Gaia astrometry is stored for the system (component 0).
+        param = get_consensus_parameter(star=star, name=pname, component=0)
         if param is None:
             continue
-        data[value_key] = param.rvalue()
-        if param.error:
+        data[value_key] = param.value if err_key is None else param.rvalue()
+        if err_key and param.error:
             data[err_key] = param.rerror()
     if data.get('gmag') or data.get('plx'):
         data['hasGaia'] = True
+    return data
+
+
+def _gaia_ids(star: Star) -> dict:
+    """
+    ASTRA's bare Gaia ids: sourceId of the star's release (DR4 when known),
+    sourceIdDr3 for SIMBAD and DR3-keyed tables, gaiaRelease naming sourceId's release.
+    """
+    from stars.services.gaia_import import star_gaia_ids
+
+    ids = star_gaia_ids(star)
+    data: dict = {}
+    if ids.get('DR4'):
+        data.update(sourceId=ids['DR4'], gaiaRelease='DR4')
+    elif ids.get('DR3') or ids.get('unknown'):
+        data.update(sourceId=ids.get('DR3') or ids['unknown'], gaiaRelease='DR3')
+    if ids.get('DR3'):
+        data['sourceIdDr3'] = ids['DR3']
     return data
 
 
@@ -100,12 +139,13 @@ def _star_identifiers(star: Star) -> dict:
         name = ident.name
         if name.startswith('TIC '):
             data['tic'] = name.replace('TIC ', '').strip()
-        elif name.startswith('Gaia'):
-            # ASTRA stores the bare Gaia source id ('Gaia DR3 123…' -> '123…').
-            data['sourceId'] = name.split()[-1]
         elif name.startswith('J') and len(name) > 10:
             data['jname'] = name
+    data.update(_gaia_ids(star))
     data.update(_star_catalog_fields(star))
+    bibcodes = list(star.references.values_list('bibcode', flat=True))
+    if bibcodes:
+        data['bibcodes'] = bibcodes
     return data
 
 
@@ -115,35 +155,56 @@ def _photo_wavelength(photo: Photometry) -> float:
     return float(BAND_WAVELENGTHS.get(photo.band, 0.0))
 
 
+# AOTS survey prefix -> ASTRA/ISIS photometric system (inverse of
+# interop.converters.sed.astra_band_id); ISIS names PS1 and SDSS bands in lower case.
+_SED_SYSTEMS = {
+    '2MASS': '2MASS', 'GAIA2': 'Gaia', 'GAIA3': 'Gaia', 'GAIA4': 'Gaia', 'PANSTAR': 'PS1', 'SDSS': 'SDSS',
+    'GALEX': 'GALEX', 'WISE': 'WISE', 'APASS': 'APASS', 'SKYMAP': 'SkyMapper', 'JOHNSON': 'Johnson',
+    'HIPPARCOS': 'Hipparcos',
+}
+_LOWER_CASE_BANDS = frozenset({'PS1', 'SDSS'})
+_GAIA_PASSBANDS = {'BP': 'GBP', 'RP': 'GRP'}
+_GAIA_CATALOGS = {'GAIA2': 'I/345/gaia2', 'GAIA3': 'I/355/gaiadr3', 'GAIA4': 'gaiadr4.gaia_source'}
+
+
 def _photo_to_sed_point(photo: Photometry) -> dict:
-    """ASTRA SEDPhotometryPoint JSON (used by SED Analysis → Photometry Points)."""
+    """ASTRA SEDPhotometryPoint JSON (package format 1.1 sedPoints / SED observed points)."""
+    survey, _dot, band = photo.band.partition('.')
+    system = _SED_SYSTEMS.get(survey.upper(), survey if band else (photo.source or 'AOTS'))
+    passband = band or photo.band
+    if system == 'Gaia':
+        passband = _GAIA_PASSBANDS.get(passband.upper(), passband)
+    elif system in _LOWER_CASE_BANDS:
+        passband = passband.lower()
     wl = _photo_wavelength(photo)
     point = {
-        'passband': photo.band,
-        'system': photo.source or 'AOTS',
+        'passband': passband,
+        'system': system,
         'mag': photo.measurement,
         'magErr': photo.error,
         'type': 'magnitude',
         'flag': 0,
     }
+    if survey.upper() in _GAIA_CATALOGS:
+        point['vizier'] = _GAIA_CATALOGS[survey.upper()]
     if wl > 0:
         point['l'] = wl
     return point
 
 
-def _photometry_sed_carrier(star: Star, photos: list[Photometry]) -> dict:
-    """Minimal SED model so ASTRA seeds its Photometry Points table (no ASTRA changes)."""
-    return {
-        'id': f'{_external_id(star)}-photometry',
-        'objectName': f'AOTS photometry ({star.name})',
-        'isBestFit': True,
-        'numComponents': 1,
-        'observed': [_photo_to_sed_point(photo) for photo in photos],
-    }
+def _sed_points(project, star_json: dict, photos: list[Photometry]) -> list[dict]:
+    """
+    The star's SED photometry for ASTRA (format 1.1 sedPoints): ASTRA's own
+    points come back unchanged, AOTS adds the bands they do not cover.
+    """
+    from interop.import_service import _photometry_band
 
+    original = load_original(project, InteropOriginal.KIND_PHOTOMETRY, star_json['id'])
+    points = list((original.payload.get('sedPoints') if original else None) or [])
+    covered = {_photometry_band(point) for point in points if isinstance(point, dict)}
+    points += [_photo_to_sed_point(photo) for photo in photos if photo.band not in covered]
+    return points
 
-def _sed_models_have_observed(sed_models: list[dict]) -> bool:
-    return any(model.get('observed') for model in sed_models)
 
 
 def _column_lookup(table) -> dict[str, str]:
@@ -299,33 +360,25 @@ def export_astra_package(project, star_ids: list[int], options: ExportOptions | 
                 ))
 
         photometry_out: dict = {
-            'points': [],
             'lightcurves': {},
             'sedModels': [],
             'lcFits': {},
         }
         star_photos: list[Photometry] = []
         if opts.include_photometry:
-            # ASTRA keeps Gaia DR3 as star fields (gmag, bp, rp); as points (also for
-            # SED carriers) only for stars that did not come from ASTRA.
+            # ASTRA keeps Gaia as star fields (gmag, bp, rp); as SED points only
+            # for stars that did not come from ASTRA.
             star_original = load_original(project, InteropOriginal.KIND_STAR, star_json['id'])
             gaia_as_fields = star_original is not None and star_original.payload.get('gmag') is not None
             star_photos = [
                 photo for photo in Photometry.objects.filter(star=star)
                 if not (gaia_as_fields and photo.band in _GAIA_BAND_ASTRA)
             ]
-            for photo in star_photos:
-                wl = _photo_wavelength(photo)
-                point = {
-                    'filter': photo.band,
-                    'mag': photo.measurement,
-                    'magErr': photo.error,
-                }
-                if wl > 0:
-                    point['wl'] = wl
-                if photo.source:
-                    point['instrument'] = photo.source
-                photometry_out['points'].append(point)
+            # Format 1.1: the measured SED photometry is photometry.sedPoints.
+            # The general "points" list is ASTRA's own (kept from the original).
+            sed_points = _sed_points(project, star_json, star_photos)
+            if sed_points:
+                photometry_out['sedPoints'] = sed_points
 
         if opts.include_lightcurves:
             by_source: dict[str, list[tuple[LightCurve, str]]] = {}
@@ -359,9 +412,6 @@ def export_astra_package(project, star_ids: list[int], options: ExportOptions | 
                         sed_entry, project, InteropOriginal.KIND_SED_MODEL, bp,
                         prefer_original=('components', 'objectName', 'isBestFit', 'observed'),
                     ))
-
-        if star_photos and not _sed_models_have_observed(photometry_out['sedModels']):
-            photometry_out['sedModels'].append(_photometry_sed_carrier(star, star_photos))
 
         if opts.include_lc_fits:
             for analysis in Analysis.objects.filter(star=star, category=AnalysisCategory.LIGHTCURVE_FIT):
@@ -428,7 +478,9 @@ _LC_FIT_EXPORT_MAP = {
     'p': ('period', 'periodErr'),
     'q': ('q', 'qErr'),
     'incl': ('incl', 'inclErr'),
-    'r1': ('r1', 'r1Err'),
+    'rrel1': ('r1', 'r1Err'),
+    'rrel2': ('r2', 'r2Err'),
+    'r1': ('r1', 'r1Err'),     # fits imported before the rename
     'r2': ('r2', 'r2Err'),
     'vscale': ('vscale', 'vscaleErr'),
     't1': ('t1', 't1Err'),

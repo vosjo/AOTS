@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import { useQueryClient } from '@tanstack/vue-query'
 import { FileArchive, FileUp, Loader2, Upload, X } from '@lucide/vue'
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
@@ -11,6 +12,7 @@ import { useProjectPermissions } from '@/composables/useProjectPermissions'
 
 const route = useRoute()
 const projectStore = useProjectStore()
+const queryClient = useQueryClient()
 const { canAdd } = useProjectPermissions()
 
 const SUMMARY_LABELS: Record<string, string> = {
@@ -108,6 +110,9 @@ async function startImport() {
       body: fd,
     })
     const result = await pollTask(task_id)
+    // An import touches systems, observations, analyses and parameters:
+    // drop all cached lists so e.g. the systems table shows new stars at once.
+    await queryClient.invalidateQueries()
     resultSummary.value = result.summary
     warnings.value = result.warnings ?? []
     messageKind.value = 'success'

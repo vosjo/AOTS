@@ -23,6 +23,8 @@ from typing import Any
 import h5py
 import numpy as np
 
+from analysis.auxil.parameter_flags import parse_flags
+
 MULTI_FIT_FORMAT_VERSION = 2
 LEGACY_FIT_ID = 'legacy'
 
@@ -42,6 +44,7 @@ CATEGORY_HDF5_TYPE: dict[str, str] = {
 
 _FIT_ATTR_KEYS = (
     'isBestFit',
+    'isFlagged',
     'method',
     'label',
     'created',
@@ -122,6 +125,8 @@ def list_fits(data: dict, *, category: str | None = None) -> list[dict[str, Any]
             'uploaded_by_user_id': uploaded_by,
             'uploaded_by_username': _decode_attr(attrs.get('uploaded_by_username')) or '',
             'created': _decode_attr(attrs.get('created')) or '',
+            # Flagged as bad (ASTRA: its RVs are not used); a best fit stays adopted.
+            'flagged': bool(attrs.get('isFlagged', False)),
         })
     if result and not any(f['is_best_fit'] for f in result):
         result[0]['is_best_fit'] = True
@@ -160,14 +165,22 @@ def get_fit_parameters_dict(data: dict, fit_id: str | None = None, *, category: 
 def has_fits(data: dict, *, category: str | None = None) -> bool:
     if is_multi_fit_v2(data, category):
         return bool(data.get('FITS'))
-    return bool(data.get('PARAMETERS'))
+    if data.get('PARAMETERS'):
+        return True
+    # ISIS SED layout: a fit result (results/<method>/CI) or a model curve (master/sed).
+    results = data.get('results')
+    if isinstance(results, dict) and any(isinstance(results.get(m), dict) for m in ('iminimize', 'igrid_search')):
+        return True
+    master = data.get('master')
+    return isinstance(master, dict) and 'sed' in master
 
 
 def _write_parameters_group(parent: h5py.Group, parameters: dict[str, tuple]) -> None:
     if not parameters:
         return
     grp = parent.create_group('PARAMETERS')
-    for name, (value, err_l, err_u, unit) in parameters.items():
+    # Records are (value, err_l, err_u, unit[, flags]); see parameter_flags.
+    for name, (value, err_l, err_u, unit, *flags) in parameters.items():
         dtype = np.dtype([
             ('value', 'f8'),
             ('err_l', 'f8'),
@@ -177,6 +190,11 @@ def _write_parameters_group(parent: h5py.Group, parameters: dict[str, tuple]) ->
         ds = grp.create_dataset(name, data=arr)
         if unit:
             ds.attrs['unit'] = unit
+        fixed, limit = parse_flags(flags[0] if flags else None)
+        if fixed:
+            ds.attrs['fixed'] = True
+        if limit:
+            ds.attrs['limit'] = limit
 
 
 def _write_model_group(
@@ -203,7 +221,9 @@ def _write_model_group(
         err_arr = err if err is not None else np.zeros_like(np.asarray(x, dtype=float))
         dtype = np.dtype([(xlabel, 'f8'), (ylabel, 'f8'), (f'{ylabel}_err', 'f8')])
         arr = np.array(list(zip(x, y, err_arr, strict=False)), dtype=dtype)
-        ds = grp.create_dataset(name, data=arr)
+        # Spectral fits carry several series of ~10^5 pixels; gzip is transparent to readers.
+        compression = {'compression': 'gzip', 'compression_opts': 4, 'shuffle': True} if len(arr) > 1000 else {}
+        ds = grp.create_dataset(name, data=arr, **compression)
         ds.attrs['datatype'] = datatype
         ds.attrs['xpar'] = xlabel
         ds.attrs['ypar'] = ylabel
@@ -272,6 +292,8 @@ def _apply_fit_group_attrs(
     uploaded_by_username: str = '',
 ) -> None:
     grp.attrs['isBestFit'] = bool(fit.get('is_best_fit'))
+    if fit.get('flagged'):
+        grp.attrs['isFlagged'] = True
     grp.attrs['label'] = fit.get('label') or grp.name.split('/')[-1]
     grp.attrs['method'] = fit.get('method') or ''
     if fit.get('external_id'):

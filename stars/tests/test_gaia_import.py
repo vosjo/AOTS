@@ -1,7 +1,6 @@
 from unittest.mock import patch
 
 import numpy as np
-from astropy.table import Table
 from django.test import TestCase
 from rest_framework.test import APIClient
 
@@ -9,32 +8,53 @@ from analysis.models import Parameter, ParameterSource
 from analysis.services.consensus_defaults import seed_project_consensus_policies
 from analysis.services.parameter_consensus import get_consensus_parameter
 from observations.models import Photometry
-from stars.models import Project, Star
+from stars.models import Identifier, Project, Star
+from stars.services import gaia_archive
 from stars.services.gaia_import import (
     derive_absolute_g_mag,
     derive_bp_rp,
     derive_catalog_parameters,
-    import_gaia_dr3_for_star,
+    import_gaia_for_star,
+    store_gaia_values,
 )
 
+DR3_ID = '346231302441905920'
+DR4_ID = '346231302441905921'   # a source whose id changed in DR4
 
-def _mock_gaia_vizier_result(**overrides):
-    defaults = {
-        'Plx': 5.0,
-        'e_Plx': 0.05,
-        'pmRA': 100.0,
-        'e_pmRA': 0.1,
-        'pmDE': -50.0,
-        'e_pmDE': 0.1,
-        'Gmag': 10.0,
-        'e_Gmag': 0.02,
-        'BPmag': 10.5,
-        'e_BPmag': 0.03,
-        'RPmag': 9.5,
-        'e_RPmag': 0.03,
+
+def _row(source_id=DR4_ID, **overrides):
+    row = {
+        'source_id': source_id, 'ra': '10.0', 'dec': '20.0',
+        'parallax': '5.0', 'parallax_error': '0.05', 'pmra': '100.0', 'pmra_error': '0.1',
+        'pmdec': '-50.0', 'pmdec_error': '0.1', 'ruwe': '1.1',
+        'pmra_pmdec_corr': '0.1', 'parallax_pmra_corr': '0.2', 'parallax_pmdec_corr': '0.3',
+        'phot_g_mean_mag': '10.0', 'phot_g_mean_mag_error': '0.02',
+        'phot_bp_mean_mag': '10.5', 'phot_bp_mean_mag_error': '0.03',
+        'phot_rp_mean_mag': '9.5', 'phot_rp_mean_mag_error': '0.03',
+        'dist': '0.0001',
     }
-    defaults.update(overrides)
-    return [Table([defaults])]
+    row.update({key: str(value) for key, value in overrides.items()})
+    return row
+
+
+class FakeArchive:
+    """Answers the ADQL of stars.services.gaia_archive like the ESA archive would."""
+
+    def __init__(self, *, sources=None, links=None):
+        self.sources = sources if sources is not None else {DR4_ID: _row()}
+        self.links = links if links is not None else [(DR3_ID, DR4_ID)]
+        self.queries: list[str] = []
+
+    def __call__(self, adql):
+        self.queries.append(adql)
+        if 'dr3_neighbourhood' in adql:
+            return [
+                {'dr3_source_id': dr3, 'source_id': dr4, 'angular_distance': '0.01', 'probable_match': 'true'}
+                for dr3, dr4 in self.links if dr3 in adql or dr4 in adql
+            ]
+        if 'CONTAINS' in adql:
+            return list(self.sources.values())
+        return [row for sid, row in self.sources.items() if sid in adql]
 
 
 class GaiaDerivationTests(TestCase):
@@ -73,110 +93,135 @@ class GaiaDerivationTests(TestCase):
 
 class GaiaImportServiceTests(TestCase):
     def setUp(self):
-        self.project = Project.objects.create(name='GaiaTest', description='')
+        self.project = Project.objects.create(name='Gaia', description='')
         seed_project_consensus_policies(self.project)
-        self.star = Star.objects.create(
-            name='Vega',
-            project=self.project,
-            ra=279.23,
-            dec=38.78,
-        )
+        self.star = Star.objects.create(name='Gaia star', project=self.project, ra=10.0, dec=20.0)
 
-    @patch('stars.services.gaia_import._query_gaia_dr3')
-    def test_import_stores_photometry_and_parameters(self, mock_query):
-        mock_query.return_value = _mock_gaia_vizier_result()
-
-        result = import_gaia_dr3_for_star(self.star)
-
+    def test_cone_search_stores_dr4_values(self):
+        archive = FakeArchive()
+        result = import_gaia_for_star(self.star, query=archive)
         self.assertEqual(result.status, 'ok')
-        self.assertIn('parallax', result.fields_updated)
-        self.assertIn('mag', result.fields_updated)
-        self.assertIn('bp_rp', result.fields_updated)
-        self.assertIn('absolute_g_mag', result.fields_updated)
-        self.assertEqual(
-            Photometry.objects.filter(star=self.star, band='GAIA3.G').count(),
-            1,
-        )
-        self.assertTrue(
-            Parameter.objects.filter(
-                star=self.star,
-                name='parallax',
-                parameter_source__name='Gaia DR3',
-            ).exists(),
-        )
-        consensus = get_consensus_parameter(self.star, 'absolute_g_mag', 0)
-        self.assertIsNotNone(consensus)
+        self.assertIn(DR4_ID, result.message)
+        source = ParameterSource.objects.get(project=self.project, name='Gaia DR4')
+        params = {p.name: p for p in Parameter.objects.filter(star=self.star, parameter_source=source)}
+        self.assertEqual(set(params), {
+            'parallax', 'pmra', 'pmdec', 'ruwe', 'mag', 'bp_rp', 'absolute_g_mag',
+            'plx_pmra_corr', 'plx_pmdec_corr', 'pmra_pmdec_corr',
+        })
+        self.assertAlmostEqual(params['plx_pmdec_corr'].value, 0.3)
+        self.assertAlmostEqual(params['bp_rp'].value, 1.0)
+        bands = set(Photometry.objects.filter(star=self.star).values_list('band', flat=True))
+        self.assertEqual(bands, {'GAIA4.G', 'GAIA4.BP', 'GAIA4.RP'})
+        names = set(self.star.identifier_set.values_list('name', flat=True))
+        self.assertEqual(names, {f'Gaia DR4 {DR4_ID}', f'Gaia DR3 {DR3_ID}'})
+        self.assertIsNotNone(get_consensus_parameter(self.star, 'parallax', 0))
 
-    @patch('stars.services.gaia_import._query_gaia_dr3')
-    def test_import_no_match(self, mock_query):
-        mock_query.return_value = None
+    def test_known_dr3_id_is_mapped_to_dr4(self):
+        Identifier.objects.create(project=self.project, star=self.star, name=f'Gaia DR3 {DR3_ID}')
+        archive = FakeArchive()
+        result = import_gaia_for_star(self.star, query=archive)
+        self.assertEqual(result.status, 'ok')
+        self.assertFalse(any('CONTAINS' in q for q in archive.queries))   # no cone search
+        self.assertTrue(any(f'source_id IN ({DR4_ID})' in q for q in archive.queries))
 
-        result = import_gaia_dr3_for_star(self.star)
+    def test_unchanged_id_without_neighbourhood_link(self):
+        Identifier.objects.create(project=self.project, star=self.star, name=DR3_ID)   # bare, older ASTRA import
+        archive = FakeArchive(sources={DR3_ID: _row(DR3_ID)}, links=[])
+        self.assertEqual(import_gaia_for_star(self.star, query=archive).status, 'ok')
+        # The bare alias is replaced by its designation.
+        names = set(self.star.identifier_set.values_list('name', flat=True))
+        self.assertEqual(names, {f'Gaia DR4 {DR3_ID}'})
 
+    def test_no_match(self):
+        result = import_gaia_for_star(self.star, query=FakeArchive(sources={}))
         self.assertEqual(result.status, 'no_match')
         self.assertEqual(Photometry.objects.filter(star=self.star).count(), 0)
 
-    @patch('stars.services.gaia_import._query_gaia_dr3')
-    def test_import_replaces_existing_gaia_dr3(self, mock_query):
-        source = ParameterSource.objects.create(name='Gaia DR3', project=self.project)
-        from analysis.services import parameter_io
+    def test_archive_busy_is_reported(self):
+        def busy(_adql):
+            raise gaia_archive.GaiaArchiveBusy('The ESA Gaia archive is busy')
 
-        parameter_io.create_measurement(
-            star=self.star,
-            parameter_source=source,
-            name='parallax',
-            value=1.0,
-            error_l=0.1,
-            error_u=0.1,
-            unit='mas',
-        )
-        self.star.photometry_set.create(
-            band='GAIA3.G',
-            measurement=99.0,
-            error=0.1,
-            unit='mag',
-        )
+        result = import_gaia_for_star(self.star, query=busy)
+        self.assertEqual((result.status, result.message), ('error', 'The ESA Gaia archive is busy'))
 
-        mock_query.return_value = _mock_gaia_vizier_result(Plx=5.0)
+    def test_dr4_takes_priority_over_dr3_in_consensus(self):
+        store_gaia_values(self.star, release='DR3', photometry={}, parallax=(4.0, 0.05))
+        import_gaia_for_star(self.star, query=FakeArchive())
+        self.assertAlmostEqual(get_consensus_parameter(self.star, 'parallax', 0).value, 5.0)
+        # DR3 values are kept under their own source.
+        self.assertTrue(Parameter.objects.filter(star=self.star, parameter_source__name='Gaia DR3').exists())
 
-        import_gaia_dr3_for_star(self.star)
+    def test_refetch_replaces_dr4_values(self):
+        import_gaia_for_star(self.star, query=FakeArchive())
+        import_gaia_for_star(self.star, query=FakeArchive(sources={DR4_ID: _row(parallax=6.0)}))
+        parallaxes = Parameter.objects.filter(star=self.star, name='parallax', parameter_source__name='Gaia DR4')
+        self.assertEqual([p.value for p in parallaxes], [6.0])
+        self.assertEqual(Photometry.objects.filter(star=self.star, band='GAIA4.G').count(), 1)
 
-        parallax = Parameter.objects.get(
-            star=self.star,
-            name='parallax',
-            parameter_source=source,
-        )
-        self.assertAlmostEqual(parallax.value, 5.0)
-        gmag = Photometry.objects.get(star=self.star, band='GAIA3.G')
-        self.assertAlmostEqual(gmag.measurement, 10.0)
+
+class GaiaArchiveClientTests(TestCase):
+    def test_retries_after_429(self):
+        class Response:
+            def __init__(self, status, text='', headers=None):
+                self.status_code, self.text, self.headers = status, text, headers or {}
+
+        class Session:
+            def __init__(self):
+                self.replies = [Response(429, headers={'Retry-After': '3'}), Response(200, 'source_id\n42\n')]
+
+            def post(self, *args, **kwargs):
+                return self.replies.pop(0)
+
+        waits = []
+        rows = gaia_archive.run_query('SELECT 1', session=Session(), sleep=waits.append)
+        self.assertEqual((rows, waits), ([{'source_id': '42'}], [3.0]))
+
+    def test_gives_up_when_busy(self):
+        class Session:
+            def post(self, *args, **kwargs):
+                return type('R', (), {'status_code': 429, 'text': '', 'headers': {}})()
+
+        with self.assertRaises(gaia_archive.GaiaArchiveBusy):
+            gaia_archive.run_query('SELECT 1', session=Session(), sleep=lambda _s: None)
 
 
 class GaiaImportApiTests(TestCase):
     def setUp(self):
-        self.project = Project.objects.create(name='GaiaApi', description='')
-        self.star = Star.objects.create(
-            name='Test',
-            project=self.project,
-            ra=10.0,
-            dec=20.0,
-        )
+        self.project = Project.objects.create(name='Gaia API', description='')
+        self.star = Star.objects.create(name='API star', project=self.project, ra=10.0, dec=20.0)
         from django.contrib.auth import get_user_model
 
-        User = get_user_model()
-        self.user = User.objects.create_user(username='gaiauser', password='pass')
+        self.user = get_user_model().objects.create_user(username='gaiauser', password='pass')
         self.project.readwrite_users.add(self.user)
         self.client = APIClient()
 
-    @patch('stars.services.gaia_import._query_gaia_dr3')
-    def test_fetch_gaia_requires_auth(self, mock_query):
-        mock_query.return_value = _mock_gaia_vizier_result()
+    @patch('stars.services.gaia_archive.run_query', new_callable=FakeArchive)
+    def test_fetch_gaia_requires_auth(self, _archive):
         response = self.client.post(f'/api/systems/stars/{self.star.pk}/gaia/fetch/')
         self.assertEqual(response.status_code, 403)
 
-    @patch('stars.services.gaia_import._query_gaia_dr3')
-    def test_fetch_gaia_success(self, mock_query):
-        mock_query.return_value = _mock_gaia_vizier_result()
+    @patch('stars.services.gaia_archive.run_query', new_callable=FakeArchive)
+    def test_fetch_gaia_success(self, _archive):
         self.client.force_authenticate(user=self.user)
         response = self.client.post(f'/api/systems/stars/{self.star.pk}/gaia/fetch/')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['status'], 'ok')
+
+
+class PrefetchedArchiveTests(TestCase):
+    def test_bulk_lookups_are_batched(self):
+        project = Project.objects.create(name='Bulk', description='')
+        stars = []
+        for i, dr3 in enumerate((DR3_ID, '111111111111111111')):
+            star = Star.objects.create(name=f'S{i}', project=project, ra=10.0 + i, dec=20.0)
+            Identifier.objects.create(project=project, star=star, name=f'Gaia DR3 {dr3}')
+            stars.append(star)
+        archive = FakeArchive(
+            sources={DR4_ID: _row(DR4_ID), '111111111111111111': _row('111111111111111111')},
+        )
+        prefetched = gaia_archive.PrefetchedArchive([DR3_ID, '111111111111111111'], query=archive)
+        self.assertEqual(len(archive.queries), 2)   # one neighbourhood, one gaia_source query
+        for star in stars:
+            self.assertEqual(import_gaia_for_star(star, query=prefetched).status, 'ok')
+        self.assertEqual(len(archive.queries), 2)   # answered from the prefetch
+        self.assertIn(f'Gaia DR4 {DR4_ID}', set(stars[0].identifier_set.values_list('name', flat=True)))

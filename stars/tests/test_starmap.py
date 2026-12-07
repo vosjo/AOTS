@@ -251,7 +251,7 @@ class GaiaBulkTaskTests(TestCase):
     def setUp(self):
         self.project = Project.objects.create(name='Schedule', slug='schedule', description='')
 
-    @patch('stars.tasks.import_gaia_dr3_for_star')
+    @patch('stars.tasks.import_gaia_for_star')
     def test_gaia_bulk_invalidates_starmap_cache(self, mock_import):
         from dash.starmap_cache import set_cached_starmap_embed
         from stars.services.gaia_import import GaiaImportResult

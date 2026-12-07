@@ -96,6 +96,7 @@ def _fit_from_analysis_file(
             'method': fits[0].get('method') or '',
             'is_best_fit': bool(analysis.is_best_fit or fits[0].get('is_best_fit')),
             'external_id': fits[0].get('external_id') or '',
+            'flagged': bool(fits[0].get('flagged')),
             'uploaded_by_user_id': uid,
             'uploaded_by_username': uname,
         }
@@ -120,7 +121,7 @@ def _fit_from_analysis_file(
             'uploaded_by_user_id': uid,
             'uploaded_by_username': uname,
             'parameters': {
-                name: (vals[0], vals[1], vals[2], vals[3])
+                name: tuple(vals)
                 for name, vals in params.items()
             },
             'model_xlabel': 'wavelength',

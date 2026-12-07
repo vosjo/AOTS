@@ -53,6 +53,14 @@ def _band(
 
 
 _BANDS: tuple[PhotometryBand, ...] = (
+    # Gaia DR4 (fetched from the ESA archive, stars.services.gaia_archive).
+    # Gaia DR4 documentation, photometric system v3.5 (cu5pho, table 5.1):
+    # pivot wavelength; flux density of magnitude 0 in the VEGAMAG system,
+    # c_lambda * 10**(0.4 * ZP_Vega) (G 25.6273, BP 25.3373, RP 24.7747;
+    # c_lambda 1.45374e-21, 3.08514e-21, 1.59466e-21 W m^-2 nm^-1).
+    _band('GAIA4.G', 'GAIA4', 6213.7, 2.59064e-09, vizier_fetch=False),
+    _band('GAIA4.BP', 'GAIA4', 5119.3, 4.20915e-09, vizier_fetch=False),
+    _band('GAIA4.RP', 'GAIA4', 7791.3, 1.29583e-09, vizier_fetch=False),
     _band(
         'GAIA3.G', 'GAIA3', 5822.39, 2.5e-9,
         csv_mag='phot_g_mean_mag', csv_err='phot_g_mean_magerr',
@@ -164,6 +172,8 @@ _BANDS: tuple[PhotometryBand, ...] = (
         csv_mag='APImag', csv_err='APImagerr',
         vizier_catalog='II/336/apass9', vizier_column="i'mag", vizier_err_column="e_i'mag",
     ),
+    # Johnson V as delivered by ASTRA/ISIS SED photometry; not fetched from VizieR.
+    _band('JOHNSON.V', 'JOHNSON', 5448, 3.631e-09, vizier_fetch=False, legacy=True),   # Bessell et al. 1998
     _band(
         'SDSS.U', 'SDSS', 3478, 3.493e-9,
         csv_mag='SDSSUmag', csv_err='SDSSUmagerr',
@@ -220,7 +230,8 @@ ALL_BANDS: dict[str, PhotometryBand] = {band.id: band for band in _BANDS}
 
 PASSBANDS: list[str] = [band.id for band in _BANDS if not band.legacy]
 
-GAIA_PHOTOMETRY_BANDS: tuple[str, ...] = ('GAIA3.G', 'GAIA3.BP', 'GAIA3.RP')
+# Bands a Gaia fetch stores (the release AOTS uses, see stars.services.gaia_archive).
+GAIA_PHOTOMETRY_BANDS: tuple[str, ...] = ('GAIA4.G', 'GAIA4.BP', 'GAIA4.RP')
 
 BAND_WAVELENGTHS: dict[str, float] = {
     band.id: band.wavelength_angstrom for band in _BANDS
@@ -245,15 +256,18 @@ SURVEY_PLOT_COLORS: dict[str, str] = {
     'SDSS': 'olive',
     'GAIA2': 'maroon',
     'GAIA3': 'maroon',
+    'GAIA4': 'firebrick',
     'APASS': 'gold',
     'GALEX': 'powderblue',
     'PANSTAR': 'green',
     'SKYMAP': 'red',
+    'JOHNSON': 'purple',
 }
 
 # Backward-compatible flat lists aligned with PASSBANDS order.
-photnames: list[str] = [CSV_MAG_BY_BAND[band_id] for band_id in PASSBANDS]
-errs: list[str] = [CSV_ERR_BY_BAND[band_id] for band_id in PASSBANDS]
+# (bands without a CSV column, e.g. GAIA4 from the archive fetch, are left out).
+photnames: list[str] = [CSV_MAG_BY_BAND[band_id] for band_id in PASSBANDS if band_id in CSV_MAG_BY_BAND]
+errs: list[str] = [CSV_ERR_BY_BAND[band_id] for band_id in PASSBANDS if band_id in CSV_ERR_BY_BAND]
 
 
 def build_vizier_catalogs() -> dict[str, dict[str, Any]]:

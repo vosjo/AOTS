@@ -19,6 +19,9 @@ from interop.astra_errors import apply_astra_errors
 from analysis.models import Analysis
 from interop.blob_pool import BlobPool
 
+# AOTS parameter names of a CI quantity: ISIS/ASTRA metallicity "z" is [M/H] ("mh").
+_PARAM_NAMES = {'z': ('mh', 'z')}
+
 # Homogenised AOTS parameter key (teff1, rad2, …) → ASTRA scalar fields.
 _COMPONENT_SCALARS: tuple[tuple[str, str, str | None, str | None], ...] = (
     ('teff', 'teff', 'teff_eu', 'teff_ed'),
@@ -340,7 +343,11 @@ def _fill_scalar_component_fields(
     ci: dict | None,
 ) -> None:
     for aots_base, astra_val, eu_key, ed_key in _COMPONENT_SCALARS:
-        value, err_l, err_u = _lookup_param(params, aots_base, component)
+        value, err_l, err_u = 0.0, 0.0, 0.0
+        for name in _PARAM_NAMES.get(aots_base, (aots_base,)):
+            value, err_l, err_u = _lookup_param(params, name, component)
+            if value or err_l or err_u:
+                break
         if not value and ci is not None:
             ci_value, err_up, err_down = _ci_bounds(ci, _ci_key(aots_base, component))
             value, err_l, err_u = ci_value, err_down, err_up

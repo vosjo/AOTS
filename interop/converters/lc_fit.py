@@ -68,11 +68,12 @@ def build_lc_fit_hdf5(
         ('p', 'period', 'periodErr', 'd'),
         ('q', 'q', 'qErr', ''),
         ('incl', 'incl', 'inclErr', 'deg'),
-        ('r1', 'r1', 'r1Err', ''),
-        ('r2', 'r2', 'r2Err', ''),
+        # R/a of both stars; 'r1'/'r2' would read as the derived radius r.
+        ('rrel1', 'r1', 'r1Err', ''),
+        ('rrel2', 'r2', 'r2Err', ''),
         ('vscale', 'vscale', 'vscaleErr', 'km/s'),
-        ('t1', 't1', 't1Err', ''),
-        ('t2', 't2', 't2Err', ''),
+        ('t1', 't1', 't1Err', 'K'),
+        ('t2', 't2', 't2Err', 'K'),
         ('t0', 't0BJD', 't0BJDErr', 'd'),
     )
     for pname, vkey, ekey, unit in lc_param_map:

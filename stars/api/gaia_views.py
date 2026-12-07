@@ -1,4 +1,4 @@
-"""REST API for Gaia DR3 catalog import."""
+"""REST API for Gaia catalog import (Gaia DR4 from the ESA archive)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from AOTS.permissions_helpers import check_project_access, get_object_if_allowed
 from AOTS.project_resolution import resolve_project_from_request
 from AOTS.task_helpers import run_task
 from stars.models import Star
-from stars.services.gaia_import import GaiaImportResult, import_gaia_dr3_for_star
+from stars.services.gaia_import import GaiaImportResult, import_gaia_for_star
 from stars.tasks import fetch_gaia_bulk_task
 
 
@@ -31,7 +31,7 @@ def star_fetch_gaia_dr3(request, pk):
     star = get_object_if_allowed(
         Star, request, pk, select_related=('project',), require_edit=True,
     )
-    result = import_gaia_dr3_for_star(star)
+    result = import_gaia_for_star(star)
     if result.status == 'error':
         return Response(_result_payload(result), status=status.HTTP_400_BAD_REQUEST)
     return Response(_result_payload(result))
@@ -121,7 +121,7 @@ def stars_fetch_gaia_dr3_bulk(request):
     }
     for star_pk in star_ids:
         star = Star.objects.get(pk=star_pk, project=project)
-        result = import_gaia_dr3_for_star(star)
+        result = import_gaia_for_star(star)
         if result.status == 'error':
             results['failed'] += 1
             results['errors'].append({'star_pk': star_pk, 'message': result.message})

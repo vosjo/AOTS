@@ -151,5 +151,5 @@ class TaskStatusPayloadTests(TestCase):
             'created_at': '2026-01-01T12:00:00+00:00',
         })
 
-        self.assertEqual(payload['task_display'], 'Gaia DR3 fetch')
+        self.assertEqual(payload['task_display'], 'Gaia DR4 fetch')
         self.assertEqual(payload['label'], '3 star(s)')

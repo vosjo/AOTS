@@ -194,6 +194,7 @@ class SpectrumDetailSerializer(ObjectPermissionFieldsMixin, SpectrumSerializer):
     default_rebin = SerializerMethodField()
     related_spectra = SerializerMethodField()
     linked_analyses = SerializerMethodField()
+    provenance = SerializerMethodField()
 
     class Meta(SpectrumSerializer.Meta):
         fields = SpectrumSerializer.Meta.fields + [
@@ -222,6 +223,7 @@ class SpectrumDetailSerializer(ObjectPermissionFieldsMixin, SpectrumSerializer):
             'default_rebin',
             'related_spectra',
             'linked_analyses',
+            'provenance',
             'can_edit',
             'can_delete',
         ]
@@ -345,6 +347,11 @@ class SpectrumDetailSerializer(ObjectPermissionFieldsMixin, SpectrumSerializer):
 
     def get_linked_analyses(self, obj):
         return _linked_analyses_payload(obj, spectrum=True)
+
+    def get_provenance(self, obj):
+        from interop.originals import spectrum_provenance
+
+        return spectrum_provenance(obj)
 
     def get_specfiles(self, obj):
         return SpectrumSpecFileDetailSerializer(obj.specfile_set.all(), many=True).data

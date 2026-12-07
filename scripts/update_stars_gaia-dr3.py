@@ -1,5 +1,5 @@
 ############################################################################
-####  Thin CLI wrapper around stars.services.gaia_import (Gaia DR3 import) ####
+####  Thin CLI wrapper around stars.services.gaia_import (Gaia DR4 import) ####
 ############################################################################
 
 import os
@@ -14,13 +14,13 @@ import django
 django.setup()
 
 from stars.models import Project
-from stars.services.gaia_import import import_gaia_dr3_for_star
+from stars.services.gaia_import import import_gaia_for_star
 
 ############################################################################
 ####                          Configuration                             ####
 ############################################################################
 
-# Skip stars that already have Gaia DR3 parallax (legacy batch behaviour).
+# Skip stars that already have Gaia DR4 parallax (legacy batch behaviour).
 skip_if_dr3_parallax = True
 
 # Pause between Vizier queries (seconds).
@@ -39,13 +39,13 @@ if __name__ == '__main__':
             if skip_if_dr3_parallax:
                 has_dr3 = star.parameter_set.filter(
                     name='parallax',
-                    parameter_source__name='Gaia DR3',
+                    parameter_source__name='Gaia DR4',
                 ).exists()
                 if has_dr3:
-                    print('\tSkip star (Gaia DR3 parallax already present)')
+                    print('\tSkip star (Gaia DR4 parallax already present)')
                     continue
 
-            result = import_gaia_dr3_for_star(star)
+            result = import_gaia_for_star(star)
             print(f'\t{result.status}: {result.message}')
             if result.warnings:
                 for warning in result.warnings:

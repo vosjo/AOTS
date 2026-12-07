@@ -58,7 +58,123 @@ def get_attr(dataset, attr, default=None):
 # Okabe–Ito colours: distinct for colour-blind readers and on both themes.
 MODEL_COLORS = ('#D55E00', '#0072B2', '#E69F00', '#CC79A7', '#009E73', '#56B4E9')
 DATA_EXTRA_COLORS = ('#009E73', '#CC79A7', '#56B4E9')
-PLOTTED_DATATYPES = ('continuous', 'discrete')
+PLOTTED_DATATYPES = ('continuous', 'discrete', 'mask')
+
+# Spectral-fit context series (interop.converters.spectral_fit): fixed styles,
+# listed in the legend but hidden until clicked, so the fit itself stays readable.
+CONTEXT_SERIES_STYLES = {
+    'continuum': ('#009E73', 'dashed'),   # bluish green: apart from the neutral observed data
+    'telluric': ('#56B4E9', 'dotted'),
+}
+FIT_MASK_FILL = '#888888'
+# The continuum is smooth: this many points draw it, whatever the pixel count.
+CONTINUUM_PLOT_POINTS = 5000
+
+
+# Photometry sources in SED plots (Okabe-Ito based; readable on light and dark themes).
+SOURCE_COLORS = ('#0072B2', '#E69F00', '#009E73', '#CC79A7', '#D55E00', '#56B4E9', '#999999', '#882255')
+
+
+def _decode_band(value) -> str:
+    return value.decode('utf-8', errors='replace') if isinstance(value, bytes) else str(value)
+
+
+def _photometry_source(band: str) -> str:
+    """Survey of a band label: "Gaia GBP" (ASTRA) or "GAIA3.BP" (AOTS) -> "Gaia" / "GAIA3"."""
+    band = band.strip()
+    if ' ' in band:
+        return band.split()[0]
+    if '.' in band:
+        return band.split('.')[0]
+    return band or 'Unknown'
+
+
+def _is_photometry(dataset) -> bool:
+    return 'photband' in (dataset.dtype.names or ())
+
+
+def _plot_photometry_by_source(
+    fig, name, dataset, *, colors, plot_theme, x_label=None, y_label=None, size=7,
+):
+    """
+    Observed SED photometry, one legend entry per source (Gaia, 2MASS, ...).
+    Points flagged in the fit (dataset "..._flagged") are drawn hollow.
+    """
+    xpar = get_attr(dataset, 'xpar', 'x')
+    ypar = get_attr(dataset, 'ypar', 'y')
+    flagged = bool(get_attr(dataset, 'flagged', False)) or name.endswith('flagged')
+    x = np.asarray(dataset[xpar], dtype=float)
+    y = np.asarray(dataset[ypar], dtype=float)
+    has_err = ypar + '_err' in dataset.dtype.names
+    yerr = np.asarray(dataset[ypar + '_err'], dtype=float) if has_err else None
+    bands = np.array([_decode_band(b) for b in dataset['photband']])
+    sources = np.array([_photometry_source(b) for b in bands])
+
+    renderers = []
+    for source in sorted(set(sources), key=str.lower):
+        sel = sources == source
+        color = colors.setdefault(source, SOURCE_COLORS[len(colors) % len(SOURCE_COLORS)])
+        label = f'{source} (flagged)' if flagged else source
+        data = {'x': x[sel], 'y': y[sel], 'band': bands[sel]}
+        if has_err:
+            data['yerr'] = yerr[sel]
+        renderers.append(fig.scatter(
+            'x', 'y', source=bpl.ColumnDataSource(data), marker='circle', size=size, color=color,
+            fill_alpha=0.0 if flagged else 0.8, line_width=1.5, legend_label=label,
+        ))
+        if has_err:
+            plot_errorbars(fig, x[sel], y[sel], yerr[sel], line_width=1, color=color, legend_label=label)
+    if x_label is not None and renderers:
+        tooltips = [('band', '@band'), (x_label, '@x'), (y_label, '@y ± @yerr' if has_err else '@y')]
+        fig.add_tools(themed_field_hover_tool(renderers=renderers, tooltips=tooltips, theme=plot_theme))
+
+
+def _finite_bounds(*arrays) -> tuple[float, float] | None:
+    values = [np.asarray(a, dtype=float) for a in arrays if a is not None]
+    values = [v[np.isfinite(v)] for v in values]
+    values = [v for v in values if v.size]
+    if not values:
+        return None
+    lo = min(float(v.min()) for v in values)
+    hi = max(float(v.max()) for v in values)
+    pad = 0.05 * (hi - lo or abs(hi) or 1.0)
+    return lo - pad, hi + pad
+
+
+def _fit_mask_bounds(hdf, models) -> tuple[float, float] | None:
+    """Vertical extent for masked regions: the observed data and the total model."""
+    arrays = []
+    for group in (hdf['DATA'] if 'DATA' in hdf else None, models):
+        if group is None:
+            continue
+        for name, dataset in group.items():
+            if not hasattr(dataset, 'dtype') or not dataset.dtype.names:
+                continue
+            if group is models and name != 'model':
+                continue
+            ypar = get_attr(dataset, 'ypar', 'y')
+            if ypar in dataset.dtype.names:
+                arrays.append(dataset[ypar])
+    return _finite_bounds(*arrays)
+
+
+def _plot_fit_mask(fig, dataset, bounds, legend):
+    """Shade the wavelength runs a fit ignored (mask value 0)."""
+    if bounds is None:
+        return
+    x = np.asarray(dataset[get_attr(dataset, 'xpar', 'x')], dtype=float)
+    used = np.asarray(dataset[get_attr(dataset, 'ypar', 'y')], dtype=float) > 0
+    if x.size < 2 or used.all():
+        return
+    edges = np.concatenate(([x[0]], 0.5 * (x[1:] + x[:-1]), [x[-1]]))
+    ignored = np.concatenate(([False], ~used, [False])).astype(int)
+    starts = np.flatnonzero(np.diff(ignored) == 1)
+    stops = np.flatnonzero(np.diff(ignored) == -1)
+    fig.quad(
+        left=edges[starts], right=edges[stops], bottom=bounds[0], top=bounds[1],
+        fill_color=FIT_MASK_FILL, fill_alpha=0.18, line_alpha=0, legend_label=legend,
+        level='underlay',
+    )
 
 
 def _plotted_items(group):
@@ -72,6 +188,8 @@ def _plotted_items(group):
 
 def _series_style(name, index, mode, plot_theme):
     """Colour and dash for a series: observations neutral, models in palette colours."""
+    if mode != 'DATA' and name in CONTEXT_SERIES_STYLES:
+        return CONTEXT_SERIES_STYLES[name]
     if mode == 'DATA':
         color = plot_theme.star_line if index == 0 else DATA_EXTRA_COLORS[(index - 1) % len(DATA_EXTRA_COLORS)]
         return color, 'solid'
@@ -118,14 +236,30 @@ def _axis_types(hdf, category=None):
     return xscale, yscale
 
 
+def _default_display_fit(hdf):
+    """
+    Fit shown when none is chosen: the best (adopted) fit, also when ASTRA
+    flagged it as bad (that only keeps its RVs out); without one, the first
+    unflagged fit.
+    """
+    fits = hdf['FITS']
+    best = hdf.attrs.get('best_fit_id')
+    if isinstance(best, bytes):
+        best = best.decode('utf-8', errors='replace')
+    ids = list(fits)
+    if best in fits:
+        return best
+    marked_best = [fid for fid in ids if bool(fits[fid].attrs.get('isBestFit', False))]
+    unflagged = [fid for fid in ids if not bool(fits[fid].attrs.get('isFlagged', False))]
+    return (marked_best or unflagged or ids)[0]
+
+
 def _resolve_model_group(hdf, fit_id=None):
     """Return MODEL group from root or from FITS/<fit_id>/ for multi-fit v2."""
     if 'FITS' in hdf and len(hdf['FITS']) > 0:
         chosen = fit_id
         if not chosen or chosen not in hdf['FITS']:
-            chosen = hdf.attrs.get('best_fit_id')
-            if isinstance(chosen, bytes):
-                chosen = chosen.decode('utf-8', errors='replace')
+            chosen = _default_display_fit(hdf)
         if chosen and chosen in hdf['FITS'] and 'MODEL' in hdf['FITS'][chosen]:
             return hdf['FITS'][chosen]['MODEL']
         for fid in hdf['FITS']:
@@ -133,6 +267,9 @@ def _resolve_model_group(hdf, fit_id=None):
                 return hdf['FITS'][fid]['MODEL']
     if 'MODEL' in hdf:
         return hdf['MODEL']
+    # ISIS SED layout: the model curve is master/sed (see sed_hdf5.ISIS_MODEL_ATTRS).
+    if 'master' in hdf and 'sed' in hdf['master']:
+        return hdf['master']
     return None
 
 
@@ -156,10 +293,16 @@ def plot_generic(datafile, *, theme=None, category=None, fit_id=None):
         y_axis_type=yscale,
     )
     plot_theme = resolve_bokeh_theme(theme)
+    source_colors: dict[str, str] = {}
 
     def plot(data, mode="DATA"):
         # Other datatypes (e.g. "auxiliary" light fractions) are stored, not drawn.
         for i, (name, dataset) in enumerate(_plotted_items(data)):
+            if mode == "DATA" and _is_photometry(dataset):
+                _plot_photometry_by_source(
+                    fig, name, dataset, colors=source_colors, plot_theme=plot_theme, size=6,
+                )
+                continue
             color, line_dash = _series_style(name, i, mode, plot_theme)
             xpar = get_attr(dataset, "xpar", "x")
             ypar = get_attr(dataset, "ypar", "y")
@@ -170,6 +313,14 @@ def plot_generic(datafile, *, theme=None, category=None, fit_id=None):
                 get_attr(dataset, "xmax", +np.inf),
             ]
             s = np.where((dataset[xpar] > lim[0]) & (dataset[xpar] < lim[1]))
+
+            if get_attr(dataset, "datatype", None) == "mask":
+                if mode == "MODEL":
+                    _plot_fit_mask(fig, dataset, _fit_mask_bounds(hdf, data), legend)
+                continue
+
+            if mode == "MODEL" and name in CONTEXT_SERIES_STYLES:
+                continue   # the small plot gives an overview; context is on the detail page
 
             if get_attr(dataset, "datatype", None) == "continuous":
                 fig.line(
@@ -245,12 +396,19 @@ def plot_generic_large(datafile, *, theme=None, category=None, fit_id=None):
         y_axis_type=yscale,
     )
     plot_theme = resolve_bokeh_theme(theme)
+    source_colors: dict[str, str] = {}
 
     # -- plot the data
     if "DATA" in hdf:
         data = hdf["DATA"]
 
         for i, (name, dataset) in enumerate(_plotted_items(data)):
+            if _is_photometry(dataset):
+                _plot_photometry_by_source(
+                    fig, name, dataset, colors=source_colors, plot_theme=plot_theme,
+                    x_label=x_label, y_label=y_label,
+                )
+                continue
             color, line_dash = _series_style(name, i, 'DATA', plot_theme)
             xpar = get_attr(dataset, "xpar", "x")
             ypar = get_attr(dataset, "ypar", "y")
@@ -324,11 +482,18 @@ def plot_generic_large(datafile, *, theme=None, category=None, fit_id=None):
             ypar = get_attr(dataset, "ypar", "y")
 
             legend = get_attr(dataset, 'label', None) or name
-            if get_attr(dataset, "datatype", None) == "continuous":
-                fig.line(
-                    dataset[xpar], dataset[ypar], color=color, line_dash=line_dash,
-                    line_width=1.5, legend_label=legend,
+            if get_attr(dataset, "datatype", None) == "mask":
+                _plot_fit_mask(fig, dataset, _fit_mask_bounds(hdf, models), legend)
+            elif get_attr(dataset, "datatype", None) == "continuous":
+                x, y = dataset[xpar], dataset[ypar]
+                if name == 'continuum' and len(x) > CONTINUUM_PLOT_POINTS:
+                    step = len(x) // CONTINUUM_PLOT_POINTS
+                    x, y = x[::step], y[::step]
+                line = fig.line(
+                    x, y, color=color, line_dash=line_dash,
+                    line_width=1.5 if name not in CONTEXT_SERIES_STYLES else 1.0, legend_label=legend,
                 )
+                line.visible = name not in CONTEXT_SERIES_STYLES
             elif get_attr(dataset, "datatype", None) == "discrete":
                 fig.scatter(
                     dataset[xpar],
@@ -624,6 +789,8 @@ def plot_error_large(*, theme=None):
 RV_PRIMARY_POINTS = '#0072B2'
 RV_PRIMARY_MODEL = '#D55E00'
 RV_SECONDARY = '#E69F00'
+# Ring around RV points measured on a spectrum (click opens the spectrum).
+RV_SPECTRUM_RING = '#009E73'
 
 
 def _rv_orbit(data, fit_id, mtable):
@@ -640,9 +807,48 @@ def _rv_orbit(data, fit_id, mtable):
     )
 
 
-def plot_rv_curve(datafile, *, theme=None, fit_id=None, large=False, category=None, folded=False):
+def _plot_rv_spectrum_links(fig, mtable, component, orbit, *, folded, point_link, plot_theme):
+    """Ring the RV points measured on a spectrum; hover names it, a click opens it."""
+    rows = [
+        (i, point_link(float(t), int(c)))
+        for i, (t, c) in enumerate(zip(mtable['time'], component, strict=True))
+    ]
+    rows = [(i, link) for i, link in rows if link]
+    if not rows:
+        return
+    from analysis.auxil.rv_model import orbital_phase
+
+    idx = np.array([i for i, _ in rows])
+    x = np.asarray(mtable['time'], dtype=float)[idx]
+    y = np.asarray(mtable['rv'], dtype=float)[idx]
+    urls = [link[0] for _, link in rows]
+    labels = [link[1] for _, link in rows]
+    if folded:
+        phase = orbital_phase(x, orbit)
+        x = np.concatenate([phase - 1.0, phase])
+        y = np.concatenate([y, y])
+        urls, labels = urls * 2, labels * 2
+    renderer = fig.scatter(
+        'x', 'y', source=bpl.ColumnDataSource({'x': x, 'y': y, 'url': urls, 'spectrum': labels}),
+        size=13, marker='circle', fill_alpha=0.0, line_width=2, color=RV_SPECTRUM_RING,
+        legend_label='From spectrum',
+    )
+    fig.add_tools(mpl.TapTool(renderers=[renderer], callback=mpl.OpenURL(url='@url')))
+    fig.add_tools(themed_field_hover_tool(
+        renderers=[renderer],
+        tooltips=[('spectrum', '@spectrum'), ('RV', '@y{0.00} km/s'), ('', 'click to open')],
+        theme=plot_theme,
+    ))
+
+
+def plot_rv_curve(
+    datafile, *, theme=None, fit_id=None, large=False, category=None, folded=False, point_link=None,
+):
     """
     Plot RV measurements and the selected fit over time, or folded on its phase.
+
+    ``point_link(time, component)`` returns (url, label) of the spectrum a
+    point was measured on (ASTRA imports), or None.
 
     Fits without a stored MODEL get a Keplerian curve computed from their
     parameters. Returns None for ``folded`` when the fit has no usable orbit.
@@ -711,6 +917,10 @@ def plot_rv_curve(datafile, *, theme=None, fit_id=None, large=False, category=No
             )
             if e is not None and np.any(e > 0):
                 plot_errorbars(fig, x, y, e, color=color, legend_label=label)
+        if point_link is not None:
+            _plot_rv_spectrum_links(
+                fig, mtable, component, orbit, folded=folded, point_link=point_link, plot_theme=plot_theme,
+            )
 
     fit_group = data.get('FITS', {}).get(fit_id, {}) if fit_id else {}
     stored_model = fit_group.get('MODEL') if isinstance(fit_group, dict) else None
@@ -771,7 +981,7 @@ def plot_analysis(datafile, category=None, *, theme=None, fit_id=None):
         return plot_error(600, 400, theme=theme)
 
 
-def plot_analysis_large(datafile, category=None, *, theme=None, fit_id=None):
+def plot_analysis_large(datafile, category=None, *, theme=None, fit_id=None, point_link=None):
     """
     General plotting function for analysis, makes the large version plot for
     the detail pages including extra info when hovering over a figure
@@ -779,7 +989,9 @@ def plot_analysis_large(datafile, category=None, *, theme=None, fit_id=None):
     try:
         from analysis.categories import AnalysisCategory
         if category == AnalysisCategory.RV_CURVE:
-            return plot_rv_curve(datafile, theme=theme, fit_id=fit_id, large=True, category=category)
+            return plot_rv_curve(
+                datafile, theme=theme, fit_id=fit_id, large=True, category=category, point_link=point_link,
+            )
         return plot_generic_large(datafile, theme=theme, category=category, fit_id=fit_id)
     except Exception as e:
         print(e)

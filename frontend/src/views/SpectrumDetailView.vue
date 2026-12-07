@@ -41,6 +41,16 @@ interface LinkedAnalysis {
   is_best_fit: boolean
 }
 
+interface SpectrumProvenance {
+  origin?: string
+  origin_id?: string
+  is_coadd?: boolean
+  file?: string
+  mode_key?: string
+  derived_kind?: string
+  meta: [string, string | number | boolean][]
+}
+
 interface SpectrumDetail {
   pk: number
   title: string
@@ -76,6 +86,7 @@ interface SpectrumDetail {
   default_rebin: number
   related_spectra: RelatedGroup[]
   linked_analyses: LinkedAnalysis[]
+  provenance: SpectrumProvenance | null
   can_edit: boolean
   can_delete: boolean
 }
@@ -433,6 +444,38 @@ async function remove() {
                 </li>
               </ul>
               <p v-else class="text-xs text-aots-muted">No files</p>
+            </div>
+
+            <div v-if="spectrum.provenance" class="border-t border-aots pt-2 min-w-0">
+              <h2 class="text-sm font-medium mb-1">Origin (ASTRA)</h2>
+              <table class="aots-kv-table text-xs">
+                <tbody>
+                  <tr v-if="spectrum.provenance.origin">
+                    <th>Archive:</th>
+                    <td>
+                      {{ spectrum.provenance.origin }}
+                      <span v-if="spectrum.provenance.is_coadd" class="text-aots-muted">(archive co-add)</span>
+                    </td>
+                  </tr>
+                  <tr v-if="spectrum.provenance.origin_id">
+                    <th>Archive ID:</th>
+                    <td class="break-all font-mono">{{ spectrum.provenance.origin_id }}</td>
+                  </tr>
+                  <tr v-if="spectrum.provenance.derived_kind">
+                    <th>Derived:</th><td>{{ spectrum.provenance.derived_kind }}</td>
+                  </tr>
+                  <tr v-if="spectrum.provenance.file">
+                    <th>File:</th>
+                    <td class="break-all font-mono">{{ spectrum.provenance.file }}</td>
+                  </tr>
+                  <tr v-if="spectrum.provenance.mode_key">
+                    <th>Mode:</th><td>{{ spectrum.provenance.mode_key }}</td>
+                  </tr>
+                  <tr v-for="[key, value] in spectrum.provenance.meta" :key="key">
+                    <th>{{ key }}:</th><td class="break-all">{{ value }}</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
 
             <div class="border-t border-aots pt-2" v-if="spectrum.linked_analyses.length">

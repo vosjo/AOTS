@@ -18,6 +18,11 @@ import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import AladinMap from '@/components/AladinMap.vue'
 import BokehPlot from '@/components/BokehPlot.vue'
+import StarAbundancesPanel, { type StarAbundances } from '@/components/StarAbundancesPanel.vue'
+import StarKinematicsPanel, { type StarKinematics } from '@/components/StarKinematicsPanel.vue'
+import StarQualityPanel, { type QualityRow } from '@/components/StarQualityPanel.vue'
+import StarTracksPanel, { type StarTracks } from '@/components/StarTracksPanel.vue'
+import StarReferencesPanel, { type StarReference } from '@/components/StarReferencesPanel.vue'
 import { api, formatApiError } from '@/api/client'
 import { useProjectStore } from '@/stores/project'
 import { useAstraExport, astraDownloadFilename } from '@/composables/useAstraExport'
@@ -133,6 +138,11 @@ interface StarDetailPayload {
     duration: number
   }>
   identifiers: Array<{ pk: number; name: string; href: string }>
+  kinematics: StarKinematics | null
+  quality: QualityRow[] | null
+  tracks: StarTracks | null
+  abundances: StarAbundances | null
+  references: StarReference[]
   stilism_url: string
 }
 
@@ -676,7 +686,7 @@ async function fetchGaiaDr3() {
     await Promise.all([refetch(), refetchParams(), refetchSed()])
   } catch (e: unknown) {
     const err = e as { data?: { detail?: string }; message?: string }
-    paramGaiaError.value = err.data?.detail ?? err.message ?? 'Gaia DR3 fetch failed'
+    paramGaiaError.value = err.data?.detail ?? err.message ?? 'Gaia DR4 fetch failed'
   } finally {
     paramGaiaLoading.value = false
   }
@@ -809,7 +819,16 @@ watch(editableParams, (data) => {
 
     <div class="flex-1 min-w-0 space-y-3">
       <div class="aots-detail-header">
-        <div class="absolute top-1 right-1 flex items-center gap-2">
+        <h1 class="text-lg font-semibold m-0">{{ headerTitle }}</h1>
+        <span class="inline-flex items-center gap-1.5 text-sm text-aots-muted">
+          <i
+            class="inline-block w-2 h-2 rounded-full shrink-0"
+            :class="statusDot(star.observing_status)"
+          />
+          {{ star.observing_status_display }}
+        </span>
+        <!-- In the flow, right-aligned: centred vertically on the title row. -->
+        <div class="ml-auto flex items-center gap-2">
           <AppButton
             v-if="canEdit"
             variant="secondary"
@@ -833,17 +852,8 @@ watch(editableParams, (data) => {
             <Trash2 class="w-3.5 h-3.5" /> Delete system
           </AppButton>
         </div>
-
-        <h1 class="text-lg font-semibold m-0">{{ headerTitle }}</h1>
-        <span class="inline-flex items-center gap-1.5 text-sm text-aots-muted">
-          <i
-            class="inline-block w-2 h-2 rounded-full shrink-0"
-            :class="statusDot(star.observing_status)"
-          />
-          {{ star.observing_status_display }}
-        </span>
-        <AppAlert v-if="astraExportError" kind="error" class="mt-2">{{ astraExportError }}</AppAlert>
-        <p v-if="astraExport.state.busy" class="text-sm text-aots-muted mt-1">{{ astraExport.state.status }}</p>
+        <AppAlert v-if="astraExportError" kind="error" class="basis-full">{{ astraExportError }}</AppAlert>
+        <p v-if="astraExport.state.busy" class="basis-full m-0 text-sm text-aots-muted">{{ astraExport.state.status }}</p>
       </div>
 
       <!-- Basic data + sky map left, parameters right; the aliases/tags/notes strip fills
@@ -931,7 +941,7 @@ watch(editableParams, (data) => {
                   v-else
                   class="w-3.5 h-3.5"
                 />
-                {{ paramGaiaLoading ? 'Fetching…' : 'Fetch Gaia DR3' }}
+                {{ paramGaiaLoading ? 'Fetching…' : 'Fetch Gaia DR4' }}
               </AppButton>
               <AppButton
                 variant="icon"
@@ -967,7 +977,7 @@ watch(editableParams, (data) => {
           <!-- One table per component (System, Primary, Secondary), side by side when wide. -->
           <div
             v-else-if="paramOverview && hasParamRows"
-            class="grid items-start gap-x-4 gap-y-3 lg:grid-cols-2 2xl:grid-cols-3"
+            class="grid items-start gap-x-4 gap-y-3 lg:grid-cols-2 2xl:grid-cols-3 max-h-[28rem] overflow-y-auto pr-1"
           >
             <table
               v-for="comp in paramOverview.components"
@@ -1028,9 +1038,9 @@ watch(editableParams, (data) => {
           </p>
         </section>
 
-        <!-- Aliases, tags and notes share one compact strip. -->
-        <section class="star-overview__strip aots-panel-compact grid content-start gap-x-6 gap-y-3 md:grid-cols-3">
-          <div class="min-w-0">
+        <!-- Aliases, tags and notes: three cards in one row (beside or below the parameters). -->
+        <div class="star-overview__strip grid content-start gap-3 md:grid-cols-3">
+          <section class="aots-panel-compact min-w-0">
             <div class="mb-1 flex items-center justify-between gap-2">
               <h2 class="text-sm font-medium">
                 Aliases
@@ -1116,9 +1126,9 @@ watch(editableParams, (data) => {
             >
               None known.
             </p>
-          </div>
+          </section>
 
-          <div class="min-w-0">
+          <section class="aots-panel-compact min-w-0">
             <div class="mb-1 flex items-center justify-between gap-2">
               <h2 class="text-sm font-medium">
                 Tags
@@ -1155,9 +1165,9 @@ watch(editableParams, (data) => {
             >
               No tags
             </p>
-          </div>
+          </section>
 
-          <div class="min-w-0">
+          <section class="aots-panel-compact min-w-0">
             <div class="mb-1 flex items-center justify-between gap-2">
               <h2 class="text-sm font-medium">
                 Notes
@@ -1196,9 +1206,34 @@ watch(editableParams, (data) => {
                 Save
               </AppButton>
             </div>
-          </div>
-        </section>
+          </section>
+        </div>
       </div>
+
+      <!-- Galactic kinematics, data quality and evolutionary tracks, side by side when wide. -->
+      <div
+        v-if="detail.kinematics || detail.quality || detail.tracks"
+        class="grid gap-3 xl:grid-cols-2"
+      >
+        <StarKinematicsPanel
+          v-if="detail.kinematics"
+          :kinematics="detail.kinematics"
+        />
+        <StarQualityPanel
+          v-if="detail.quality"
+          :rows="detail.quality"
+        />
+        <StarTracksPanel
+          v-if="detail.tracks"
+          :tracks="detail.tracks"
+        />
+      </div>
+
+      <StarAbundancesPanel
+        v-if="detail.abundances"
+        :star-id="Number(star.pk)"
+        :abundances="detail.abundances"
+      />
 
       <section class="aots-panel-compact">
         <div class="flex items-center gap-2 mb-2">
@@ -1267,7 +1302,7 @@ watch(editableParams, (data) => {
                   size="sm"
                   class="inline-flex items-center gap-1"
                   :disabled="photVizierLoading || photEdit"
-                  title="Fetches GALEX, SDSS, Pan-STARRS, 2MASS, WISE, APASS, SKYMAP from VizieR (Gaia via Fetch Gaia DR3)"
+                  title="Fetches GALEX, SDSS, Pan-STARRS, 2MASS, WISE, APASS, SKYMAP from VizieR (Gaia via Fetch Gaia DR4)"
                   @click="fetchPhotometryVizier"
                 >
                   <Loader2 v-if="photVizierLoading" class="w-3.5 h-3.5 animate-spin" />
@@ -1556,6 +1591,15 @@ watch(editableParams, (data) => {
           </div>
         </article>
       </section>
+
+      <!-- Literature last: useful, but the least important part of the page. -->
+      <StarReferencesPanel
+        v-if="detail.references?.length || canEdit"
+        :references="detail.references ?? []"
+        :star-id="Number(star.pk)"
+        :can-edit="canEdit"
+        @changed="refetch()"
+      />
     </div>
 
     <dialog
@@ -1784,6 +1828,12 @@ watch(editableParams, (data) => {
 
   .star-overview__strip {
     grid-area: strip;
+  }
+
+  /* Beside the sky map the strip row reaches down to the map's end: let the
+     three cards fill it instead of leaving a gap below them. */
+  .star-overview--beside .star-overview__strip {
+    align-content: stretch;
   }
 }
 </style>

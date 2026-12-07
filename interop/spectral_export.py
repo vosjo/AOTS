@@ -14,9 +14,13 @@ from interop.converters.spectral_fit import (
     SURFACE_RATIO_PARAM,
 )
 
-# Names AOTS may store a spectral parameter under (metallicity is often "z").
+# Names AOTS may store a spectral parameter under. ASTRA's "metal" is [M/H]
+# (SYNTHE); AOTS "z" is [Fe/H] and is no longer written back as "metal".
 _AOTS_PARAM_NAMES = {
-    'metal': ('metal', 'z'),
+    'metal': ('metal', 'mh'),
+    'vsini': ('vsini', 'vrot'),
+    'micro': ('micro', 'vmicro'),
+    'macro': ('macro', 'vmacro'),
 }
 
 # MODEL dataset -> ASTRA flux blob key; all share the wavelength grid of "model".

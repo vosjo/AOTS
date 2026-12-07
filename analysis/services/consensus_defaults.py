@@ -6,7 +6,7 @@ from analysis.categories import AnalysisCategory
 from analysis.models.consensus_policy import CONSENSUS_WILDCARD, ConsensusRuleKind
 from analysis.models.default_values import PRIMARY, SECONDARY, SYSTEM
 
-GAIA_SOURCE_PRIORITY = ['Gaia DR3', 'Gaia DR2']
+GAIA_SOURCE_PRIORITY = ['Gaia DR4', 'Gaia DR3', 'Gaia DR2']
 
 # Catalog astrometry / photometry (names match ParameterSource rows from Gaia import scripts).
 CATALOG_ASTROMETRY_PARAMETERS = (
@@ -16,6 +16,10 @@ CATALOG_ASTROMETRY_PARAMETERS = (
     'mag',
     'absolute_g_mag',
     'bp_rp',
+    'ruwe',
+    'plx_pmra_corr',
+    'plx_pmdec_corr',
+    'pmra_pmdec_corr',
 )
 
 # Binary/system parameters from RV solutions.
@@ -25,7 +29,7 @@ RV_SYSTEM_PARAMETERS = ('p', 't0', 'e', 'omega', 'v0')
 RV_COMPONENT_PARAMETERS = ('k',)
 
 # Stellar parameters from spectral analyses.
-SPECTRAL_PARAMETERS = ('teff', 'logg', 'rad', 'z', 'vmicro', 'vrot', 'dilution')
+SPECTRAL_PARAMETERS = ('teff', 'logg', 'rad', 'z', 'mh', 'vmicro', 'vmacro', 'vrot', 'dilution', 'he')
 
 # SED / photometric fit parameters.
 SED_PARAMETERS = ('ebv', 'L', 'd')

@@ -143,6 +143,7 @@ def _parameters_tuple_dict(data: dict) -> dict[str, tuple]:
     # Keep names and units as uploaded, like the container's first fit:
     # ingestion homogenises the best fit for the database anyway, and
     # homogenising here dropped non-default parameters (he, vsini, ...).
+    from analysis.auxil.parameter_flags import flags_value
     from analysis.auxil.read_analyses import _parameter_record_to_dict, _table_params_to_dict
 
     params = data.get('PARAMETERS') or {}
@@ -156,6 +157,7 @@ def _parameters_tuple_dict(data: dict) -> dict[str, tuple]:
             record.get('err_l', 0),
             record.get('err_u', 0),
             record.get('unit', ''),
+            flags_value(record.get('fixed'), record.get('limit')) or False,
         )
     return out
 
@@ -234,6 +236,8 @@ def extract_contributor_fit(upload_path: str, *, external_id: str = '') -> dict[
             'external_id': external_id or fits[0].get('external_id') or '',
             'uploaded_by_user_id': fits[0].get('uploaded_by_user_id'),
             'uploaded_by_username': fits[0].get('uploaded_by_username') or '',
+            'created': fits[0].get('created') or '',
+            'flagged': bool(fits[0].get('flagged')),
         }
         if isinstance(fit_group, dict):
             params = fit_group.get('PARAMETERS')
@@ -370,7 +374,13 @@ def reingest_best_fit_parameters(analysis: Analysis, *, history_user_id: int | N
 
 def fit_parameters_for_api(analysis: Analysis, fit_id: str | None = None) -> list[dict]:
     """Serialize HDF5 fit parameters for GET fit-parameters."""
-    from analysis.models.default_values import format_errors, round_value, rounding_error
+    from analysis.models.default_values import (
+        FIXED_ERROR_DISPLAY,
+        LIMIT_ERROR_DISPLAY,
+        format_errors,
+        round_value,
+        rounding_error,
+    )
     from analysis.parameter_labels import (
         effective_parameter_unit,
         parameter_label_with_unit,
@@ -386,6 +396,8 @@ def fit_parameters_for_api(analysis: Analysis, fit_id: str | None = None) -> lis
             err_l = raw.get('err_l', 0)
             err_u = raw.get('err_u', 0)
             unit = raw.get('unit', '') or ''
+            fixed = bool(raw.get('fixed'))
+            limit = int(raw.get('limit') or 0)
         elif hasattr(raw, 'dtype') and raw.dtype.names:
             row = raw[0]
             value = float(row['value'])
@@ -393,6 +405,8 @@ def fit_parameters_for_api(analysis: Analysis, fit_id: str | None = None) -> lis
             err_u = float(row['err_u'])
             meta = getattr(raw, 'meta', None) or {}
             unit = str(meta.get('unit') or '')
+            fixed = bool(meta.get('fixed', False))
+            limit = int(meta.get('limit', 0) or 0)
         else:
             continue
         cname = name
@@ -409,7 +423,11 @@ def fit_parameters_for_api(analysis: Analysis, fit_id: str | None = None) -> lis
             'error_l': err_l,
             'error_u': err_u,
             'rvalue': float(round_value(value, cname, rounding_error(err_l, err_u))),
-            'error_display': format_errors(err_l, err_u, cname),
+            'error_display': (
+                LIMIT_ERROR_DISPLAY.get(limit) or (FIXED_ERROR_DISPLAY if fixed else format_errors(err_l, err_u, cname))
+            ),
+            'fixed': fixed,
+            'limit': limit,
             'unit': unit_eff,
             'unit_display': unit_display_name(unit_eff),
             'display_label': parameter_label_with_unit(cname, unit_eff, from_cname=True),

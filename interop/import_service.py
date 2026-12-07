@@ -23,6 +23,7 @@ from interop.originals import rv_point_key, store_original
 from interop.star_match import apply_identifiers, match_star
 from observations.models import LightCurve, Photometry, SpecFile, Spectrum
 from stars.models import Star
+from stars.photometry_bands import BAND_WAVELENGTHS
 from stars.services import star_io
 
 
@@ -145,37 +146,58 @@ def _parameter_source(project, name='ASTRA import'):
     return obj
 
 
-def _import_photometry_point(project, star, point: dict, *, default_source: str) -> None:
-    source = _parameter_source(project)
-    band = point.get('passband') or point.get('filter') or point.get('band') or 'unknown'
+def _photometry_band(point: dict) -> str | None:
+    passband = str(point.get('passband') or point.get('filter') or point.get('band') or '').strip()
+    if not passband:
+        return None
+    if '.' in passband:   # already an AOTS band id (e.g. exported by AOTS)
+        return passband
+    system = str(point.get('system') or point.get('instrument') or '')
+    # ISIS "box" magnitudes are averages over spectra (e.g. IUE), not catalog
+    # bands; they stay in the SED fit's observed points only.
+    if system.lower() == 'box':
+        return None
+    return sed.astra_band_id(system, passband, str(point.get('vizier') or ''))
+
+
+def _import_photometry_point(star, point: dict, band: str, *, default_source: str) -> bool:
     mag = point.get('mag')
     if mag is None:
         mag = point.get('magnitude')
-    if mag is None:
-        return
-    instrument = point.get('system') or point.get('instrument') or default_source
+    err = float(point.get('magErr') or point.get('magnitudeErr') or point.get('error') or 0)
+    # Box fluxes and other non-magnitude entries carry no magnitude (0 ± 0).
+    if mag is None or (point.get('type') or 'magnitude') != 'magnitude' or (not mag and not err):
+        return False
+    wavelength = float(point.get('l') or point.get('wl') or point.get('wavelength') or 0)
     Photometry.objects.create(
         star=star,
-        band=str(band),
+        band=band,
         measurement=float(mag),
-        error=float(point.get('magErr') or point.get('magnitudeErr') or point.get('error') or 0),
+        error=err,
         unit='mag',
-        wavelength=float(point.get('l') or point.get('wl') or point.get('wavelength') or 0),
-        source=instrument,
+        wavelength=wavelength or BAND_WAVELENGTHS.get(band, 0),
+        source=str(point.get('system') or point.get('instrument') or default_source),
     )
+    return True
 
 
 def _import_photometry_points(project, star, photometry_container: dict) -> None:
-    seen: set[tuple[str, str]] = set()
+    """
+    The star's measured photometry: ``sedPoints`` (package v1.1, the SED
+    photometry ASTRA fits) and general ``points``. Bands use AOTS ids
+    (``2MASS.H``) so the star's SED plot finds their zero points; a band the
+    star already has (e.g. Gaia from the catalog, or a re-import) is kept.
+    """
+    existing = set(star.photometry_set.values_list('band', flat=True))
     for key in ('sedPoints', 'points'):
         for point in photometry_container.get(key) or []:
-            band = str(point.get('passband') or point.get('filter') or point.get('band') or 'unknown')
-            instrument = str(point.get('system') or point.get('instrument') or 'ASTRA import')
-            dedupe = (band, instrument)
-            if dedupe in seen:
+            if not isinstance(point, dict):
                 continue
-            seen.add(dedupe)
-            _import_photometry_point(project, star, point, default_source='ASTRA import')
+            band = _photometry_band(point)
+            if band is None or band in existing:
+                continue
+            if _import_photometry_point(star, point, band, default_source='ASTRA import'):
+                existing.add(band)
 
 
 def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = None) -> tuple[InteropImportBatch, ImportResult]:
@@ -223,7 +245,7 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
             if astra_star.get('photometry'):
                 keep(
                     InteropOriginal.KIND_PHOTOMETRY, astra_id, astra_star['photometry'],
-                    exclude=('lightcurves', 'lcFits', 'sedModels', 'points'),
+                    exclude=('lightcurves', 'lcFits', 'sedModels'),
                 )
 
             spectrum_map: dict[str, Spectrum] = {}
@@ -353,6 +375,7 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
                 keep(InteropOriginal.KIND_SED_MODEL, sed_id, sed_model)
                 h5 = sed.build_sed_hdf5(
                     sed_model, reader, star_name=star.name, ra=ra, dec=dec,
+                    sed_points=photometry.get('sedPoints'),
                 )
                 if _create_analysis_from_path(
                     project, star, h5, AnalysisCategory.SED_FIT,
@@ -375,6 +398,7 @@ def import_astra_package(project, raw: bytes, *, star_names: list[str] | None = 
                     result.created_analyses += 1
 
             _import_summary_parameters(project, star, astra_star)
+            _import_references(star, astra_star)
 
     batch.status = 'completed'
     batch.summary = {
@@ -396,6 +420,11 @@ _SUMMARY_FIELDS = (
     ('rvPeriod', 'rvEPeriod', 'p', 0, 'd'),
     ('teff', 'e_teff', 'teff', 1, 'K'),
     ('logg', 'e_logg', 'logg', 1, 'dex'),
+    ('he', 'e_he', 'he', 1, 'dex'),
+    # Gaia RUWE travels with ASTRA's SED models (see _summary_values).
+    ('ruwe', 'ruweErr', 'ruwe', 0, ''),
+    # TESS CROWDSAP: share of the TESS aperture flux that comes from the target.
+    ('tessCrowdsap', 'tessCrowdsapErr', 'tess_crowdsap', 0, ''),
     ('photIncl', 'photEIncl', 'incl', 0, 'deg'),
     ('sedMass1', 'sedEMass1', 'm', 1, 'solMass'),
     ('sedRadius1', 'sedERadius1', 'rad', 1, 'solRad'),
@@ -403,37 +432,187 @@ _SUMMARY_FIELDS = (
     ('sedMass2', 'sedEMass2', 'm', 2, 'solMass'),
     ('sedRadius2', 'sedERadius2', 'rad', 2, 'solRad'),
     ('sedLum2', 'sedELum2', 'L', 2, 'solLum'),
+    # Galactic kinematics (heliocentric UVW, galactocentric XYZ; see DEFAULT_PARAMETERS).
+    ('galU', 'galEU', 'gal_u', 0, 'km/s'),
+    ('galV', 'galEV', 'gal_v', 0, 'km/s'),
+    ('galW', 'galEW', 'gal_w', 0, 'km/s'),
+    ('galX', 'galEX', 'gal_x', 0, 'kpc'),
+    ('galY', 'galEY', 'gal_y', 0, 'kpc'),
+    ('galZ', 'galEZ', 'gal_z', 0, 'kpc'),
+    ('galPThin', 'galEPThin', 'p_thin', 0, ''),
+    ('galPThick', 'galEPThick', 'p_thick', 0, ''),
+    ('galPHalo', 'galEPHalo', 'p_halo', 0, ''),
 )
+# Fields where 0 is a value, not ASTRA's "unset" (e.g. no halo membership).
+_ZERO_IS_VALUE = frozenset({'p_thin', 'p_thick', 'p_halo'})
+
+
+# ASTRA track-summary key (StarTrackSummary starKey) -> AOTS parameter, unit.
+_TRACK_QUANTITIES = {
+    'core_mass': ('m_core', 'solMass'),
+    'env_mass': ('m_env', 'solMass'),
+    'mass': ('m_track', 'solMass'),
+    'age': ('age', 'Myr'),
+    'age_max': ('age_max', 'Myr'),
+    'age_he0': ('age_he0', 'Myr'),
+    'he_c': ('y_c', ''),
+    'eep': ('eep', ''),
+}
+
+
+def _import_track_summary(star, source, astra_star: dict) -> None:
+    """
+    The adopted evolutionary-track fit (format 1.2 ``trk``: values as
+    [value, error, errorUp, errorDown]) as primary-component parameters. A
+    re-import replaces them; the fits themselves (``trackFits``) stay in the
+    star original and go back on export.
+    """
+    from analysis.models.default_values import TRACK_PARAMETERS
+
+    Parameter.objects.filter(
+        star=star, name__in=TRACK_PARAMETERS, parameter_source=source, analysis__isnull=True,
+    ).delete()
+    values = ((astra_star.get('trk') or {}).get('values')) or {}
+    for key, (name, unit) in _TRACK_QUANTITIES.items():
+        entry = list(values.get(key) or []) + [None] * 4
+        value = finite_astra_value(entry[0])
+        if value is None:
+            continue
+        err_l, err_u = err_bounds_from_astra(entry[1] or 0, entry[2], entry[3])
+        parameter_io.create_measurement(
+            star=star, name=name, component=1, value=value, error_l=err_l, error_u=err_u,
+            unit=unit, parameter_source=source, run_after=False,
+        )
+
+
+def _import_summary_abundances(star, source, astra_star: dict) -> None:
+    """
+    The star's adopted element abundances (``abund_<el>``, ``e_abund_<el>``,
+    ``abund_<el>_limit``; log n(X)/n_total) as primary-component parameters.
+
+    ASTRA adopts them from the best spectral fit; when the package carries the
+    fits' abundances, those are imported instead, so the same values do not
+    count twice (and with a shrunken error) in the consensus.
+    """
+    from analysis.models.elements import ELEMENTS, is_switched_off
+
+    if any(fit.get('abund') for spec in astra_star.get('spectra') or [] for fit in spec.get('fits') or []):
+        return
+    for element in ELEMENTS:
+        value = finite_astra_value(astra_star.get(f'abund_{element.suffix}'))
+        if value is None or is_switched_off(value):
+            continue
+        error = abs(finite_astra_value(astra_star.get(f'e_abund_{element.suffix}')) or 0.0)
+        limit = int(astra_star.get(f'abund_{element.suffix}_limit') or 0)
+        Parameter.objects.filter(
+            star=star, name=element.parameter, component=1, parameter_source=source, analysis__isnull=True,
+        ).delete()
+        parameter_io.create_measurement(
+            star=star, name=element.parameter, component=1, value=value, error_l=error, error_u=error,
+            unit='dex', limit=limit, parameter_source=source, run_after=False,
+        )
+
+
+def _import_references(star, astra_star: dict) -> None:
+    """ASTRA's SIMBAD bibliography (ADS bibcodes); a re-import adds new ones."""
+    from stars.models import StarReference
+
+    for bibcode in astra_star.get('bibcodes') or []:
+        bibcode = str(bibcode or '').strip()
+        if bibcode:
+            StarReference.objects.get_or_create(star=star, bibcode=bibcode, defaults={'source': 'ASTRA'})
+
+
+def astra_gaia_release(astra_star: dict) -> str:
+    """The Gaia release of ASTRA's star values: "DR4" (ASTRA 0.12+), else "DR3"."""
+    release = str(astra_star.get('gaiaRelease') or '').strip().upper()
+    return release if release in ('DR3', 'DR4') else 'DR3'
 
 
 def _import_gaia_catalog(star, astra_star: dict) -> None:
-    """ASTRA's Gaia DR3 photometry and astrometry, stored like a Gaia DR3 fetch."""
-    from stars.services.gaia_import import store_gaia_dr3_values
+    """ASTRA's Gaia photometry and astrometry, stored like a Gaia fetch of the same release."""
+    from stars.services.gaia_import import store_gaia_values
 
     def pair(key, err_key):
         value = finite_astra_value(astra_star.get(key))
         return None if value is None else (value, finite_astra_value(astra_star.get(err_key)) or 0.0)
 
-    photometry = {
-        'GAIA3.G': pair('gmag', 'e_gmag'),
-        'GAIA3.BP': pair('bp', 'e_bp'),
-        'GAIA3.RP': pair('rp', 'e_rp'),
-    }
+    photometry = {'G': pair('gmag', 'e_gmag'), 'BP': pair('bp', 'e_bp'), 'RP': pair('rp', 'e_rp')}
     astrometry = {'parallax': pair('plx', 'e_plx'), 'pmra': pair('pmra', 'e_pmra'), 'pmdec': pair('pmdec', 'e_pmdec')}
+    correlations = {name: finite_astra_value(astra_star.get(name)) for name in ('plx_pmra_corr', 'plx_pmdec_corr', 'pmra_pmdec_corr')}
     if any(photometry.values()) or any(astrometry.values()):
-        store_gaia_dr3_values(star, photometry=photometry, **astrometry)
+        store_gaia_values(
+            star, release=astra_gaia_release(astra_star), photometry=photometry, correlations=correlations, **astrometry,
+        )
+
+
+def _summary_values(astra_star: dict) -> dict:
+    """Star summary fields plus the Gaia RUWE of the (best) SED model."""
+    models = (astra_star.get('photometry') or {}).get('sedModels') or []
+    models = sorted(models, key=lambda m: not m.get('isBestFit'))
+    ruwe = next((m['ruwe'] for m in models if finite_astra_value(m.get('ruwe')) is not None), None)
+    return dict(astra_star, ruwe=ruwe) if ruwe is not None else astra_star
+
+
+def _summary_keys_from_fits(astra_star: dict) -> set[str]:
+    """
+    Star summary fields whose value the package's fits carry themselves:
+    ASTRA adopts the star's Teff/log g/He from the best spectral fit, K and P
+    from the best RV fit, the inclination from the LC fit and M/R/L from the
+    SED model. Those fits are imported, so the star copies are left out.
+    """
+    def finite(value) -> bool:
+        value = finite_astra_value(value)
+        return value is not None and value != 0
+
+    keys = {
+        key
+        for spec in astra_star.get('spectra') or []
+        for fit in spec.get('fits') or []
+        for key in ('teff', 'logg', 'he')
+        if finite_astra_value(fit.get(key)) is not None
+    }
+    rv_fits = (astra_star.get('rv') or {}).get('fits') or []
+    if any(finite(fit.get('K')) for fit in rv_fits):
+        keys.add('rvK')
+    if any(finite(fit.get('period')) for fit in rv_fits):
+        keys.add('rvPeriod')
+    photometry = astra_star.get('photometry') or {}
+    lc_fits = [fit for fits in (photometry.get('lcFits') or {}).values() for fit in fits or []]
+    if any(finite(fit.get('incl')) for fit in lc_fits):
+        keys.add('photIncl')
+    for model in photometry.get('sedModels') or []:
+        for comp in model.get('components') or []:
+            idx = int(comp.get('idx') or 1)
+            for json_key, summary_key in (('M', 'sedMass'), ('R', 'sedRadius'), ('L', 'sedLum')):
+                if finite((comp.get(json_key) or {}).get('v')):
+                    keys.add(f'{summary_key}{idx}')
+    return keys
 
 
 def _import_summary_parameters(project, star, astra_star: dict) -> None:
     source = _parameter_source(project)
+    summary = _summary_values(astra_star)
+    from_fits = _summary_keys_from_fits(astra_star)
     for astra_key, err_key, name, component, unit in _SUMMARY_FIELDS:
-        value = finite_astra_value(astra_star.get(astra_key))
-        if not value:
+        value = finite_astra_value(summary.get(astra_key))
+        # ASTRA adopts these star values from its best fits; with the fits in
+        # the package they arrive through them, so the same value does not
+        # count twice (with a shrunken error) in the consensus.
+        if astra_key in from_fits:
+            Parameter.objects.filter(
+                star=star, name=name, component=component, parameter_source=source, analysis__isnull=True,
+            ).delete()
             continue
+        if value is None or (not value and name not in _ZERO_IS_VALUE):
+            continue
+        # ASTRA's He comes from the adopted spectral fit; without an error it was
+        # held fixed there (e.g. -1), not measured: kept, but marked fixed.
+        fixed = name == 'he' and not finite_astra_value(summary.get(err_key))
         err_l, err_u = err_bounds_from_astra(
-            astra_star.get(err_key) or 0,
-            astra_star.get(f'{err_key}Up'),
-            astra_star.get(f'{err_key}Down'),
+            summary.get(err_key) or 0,
+            summary.get(f'{err_key}Up'),
+            summary.get(f'{err_key}Down'),
         )
         # A re-import replaces the values of the previous one instead of piling up.
         Parameter.objects.filter(
@@ -447,9 +626,12 @@ def _import_summary_parameters(project, star, astra_star: dict) -> None:
             error_u=err_u,
             error_l=err_l,
             unit=unit,
+            fixed=fixed,
             parameter_source=source,
             run_after=False,
         )
+    _import_summary_abundances(star, source, astra_star)
+    _import_track_summary(star, source, astra_star)
     _import_gaia_catalog(star, astra_star)
 
     # Also creates derived parameters these values enable (e.g. the companion

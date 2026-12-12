@@ -79,6 +79,13 @@ const {
 
 const starmapPending = computed(() => starmapData.value?.status === 'pending')
 
+const { data: toomreData } = useQuery({
+  queryKey: computed(() => ['dashboard-toomre', slug.value, themeStore.mode]),
+  queryFn: () => api<{ status: 'ready' | 'empty'; plot?: BokehEmbed }>(
+    `/api/dash/${slug.value}/toomre/?theme=${themeStore.mode}`,
+  ),
+})
+
 const starmapDownsampleNotice = computed(() => {
   const payload = starmapData.value
   if (!payload?.downsampled || !payload.n_stars_total || !payload.n_stars_plotted) return null
@@ -282,6 +289,19 @@ function updateHrd() {
             <span class="text-aots-faint-extra">by {{ c.user }}</span>
           </li>
         </ul>
+      </section>
+
+      <section
+        v-if="toomreData?.status === 'ready' && toomreData.plot"
+        class="aots-panel min-w-0 lg:col-span-2"
+      >
+        <h2 class="mb-1 font-medium">Toomre diagram</h2>
+        <p class="mb-2 text-xs text-aots-faint-extra">
+          Stars with Galactic velocities U, V, W, in the galactocentric frame (solar motion of
+          Schönrich et al. 2010, v_LSR = 242 km/s). Contours: 2σ regions of the thin disk, thick disk
+          and halo after Anguiano et al. (2020), as in ASTRA. Click a star to open its page.
+        </p>
+        <BokehPlot compact :item="toomreData.plot.item" />
       </section>
     </div>
   </div>

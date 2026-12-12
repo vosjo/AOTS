@@ -23,7 +23,7 @@ from AOTS.api_auth import (
 from AOTS.media_views import media_download
 from AOTS.spa_views import spa_index
 from AOTS.views import health_check
-from dash.api_views import dashboard_bootstrap, dashboard_starmap
+from dash.api_views import dashboard_bootstrap, dashboard_starmap, dashboard_toomre
 from stars.api.views import ProjectViewSet
 
 router = routers.DefaultRouter()
@@ -73,6 +73,11 @@ urlpatterns = [
         'api/dash/<slug:project_slug>/starmap/',
         dashboard_starmap,
         name='api-dashboard-starmap',
+    ),
+    path(
+        'api/dash/<slug:project_slug>/toomre/',
+        dashboard_toomre,
+        name='api-dashboard-toomre',
     ),
 
     path('api/', include(router.urls), name='project-api'),

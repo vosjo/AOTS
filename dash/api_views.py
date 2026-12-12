@@ -147,6 +147,19 @@ def dashboard_bootstrap(request, project_slug):
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
+def dashboard_toomre(request, project_slug):
+    """Toomre diagram of the project's stars with U, V, W (empty when none has them)."""
+    from dash.toomre import plot_toomre
+
+    project = _dashboard_project(request, project_slug)
+    figure = plot_toomre(project, theme=request.query_params.get('theme'))
+    if figure is None:
+        return Response({'status': 'empty'})
+    return Response({'status': 'ready', 'plot': bokeh_embed_response(figure)})
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
 def dashboard_starmap(request, project_slug):
     project = _dashboard_project(request, project_slug)
     theme = request.query_params.get('theme')

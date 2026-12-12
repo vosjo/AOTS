@@ -146,6 +146,69 @@ def _star_identifiers(star: Star) -> dict:
     bibcodes = list(star.references.values_list('bibcode', flat=True))
     if bibcodes:
         data['bibcodes'] = bibcodes
+    # Stars from ASTRA get these back through their original; AOTS stars get them from their parameters.
+    if load_original(star.project, InteropOriginal.KIND_STAR, data['id']) is None:
+        data.update(_native_star_values(star))
+    return data
+
+
+# AOTS kinematics parameter -> ASTRA star key (errors: <key with E>, ...Up, ...Down).
+_KINEMATIC_FIELDS = {
+    'gal_u': 'galU', 'gal_v': 'galV', 'gal_w': 'galW',
+    'gal_x': 'galX', 'gal_y': 'galY', 'gal_z': 'galZ',
+    'p_thin': 'galPThin', 'p_thick': 'galPThick', 'p_halo': 'galPHalo',
+}
+# AOTS track parameter -> ASTRA StarTrackSummary starKey (inverse of the import map).
+_TRACK_KEYS = {
+    'm_core': 'core_mass', 'm_env': 'env_mass', 'm_track': 'mass', 'age': 'age',
+    'age_max': 'age_max', 'age_he0': 'age_he0', 'y_c': 'he_c', 'eep': 'eep',
+}
+
+
+def _errors(param) -> tuple[float, float | None, float | None]:
+    """Symmetric error plus up/down when the two differ (ASTRA's convention)."""
+    err_l, err_u = float(param.error_l or 0), float(param.error_u or 0)
+    if abs(err_l - err_u) > 1e-12 * max(abs(err_l), abs(err_u), 1.0):
+        return 0.5 * (err_l + err_u), err_u, err_l
+    return err_u, None, None
+
+
+def _native_star_values(star: Star) -> dict:
+    """Kinematics, adopted element abundances and track values of a star not imported from ASTRA."""
+    from analysis.models.elements import ELEMENTS
+    from stars.services.abundances import _shown_parameter
+
+    data: dict = {}
+    for name, key in _KINEMATIC_FIELDS.items():
+        param = get_consensus_parameter(star, name, component=0)
+        if param is None:
+            continue
+        err, up, down = _errors(param)
+        error_key = key.replace('gal', 'galE', 1)
+        data[key] = param.value
+        data[error_key] = err
+        if up is not None:
+            data[f'{error_key}Up'], data[f'{error_key}Down'] = up, down
+
+    for element in ELEMENTS:
+        param, _is_consensus = _shown_parameter(star, element.parameter, 1)
+        if param is None or param.fixed:   # ASTRA's star abundances have no "fixed" state
+            continue
+        data[f'abund_{element.suffix}'] = param.value
+        data[f'e_abund_{element.suffix}'] = _errors(param)[0]
+        data[f'abund_{element.suffix}_limit'] = param.limit
+
+    values = {}
+    for name, key in _TRACK_KEYS.items():
+        param = get_consensus_parameter(star, name, component=1)
+        if param is not None:
+            err, up, down = _errors(param)
+            values[key] = [param.value, err, up, down]
+    if values:
+        data['trk'] = {
+            'fitId': f'aots-{star.pk}', 'family': 'AOTS', 'plane': '', 'stale': False,
+            'inRegion': -1, 'bounded': '', 'inputs': '', 'values': values,
+        }
     return data
 
 

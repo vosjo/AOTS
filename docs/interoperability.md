@@ -50,6 +50,13 @@ AOTS uses **Gaia DR4** (`stars/services/gaia_archive.py`), like ASTRA 0.12+:
 
 Besides the parameter table the star page shows, when there is data: *Kinematics*, *Data quality* (Gaia RUWE with a note above 1.4, the parallax/proper-motion correlations, TESS CROWDSAP = share of the TESS aperture flux from the target, with a note below 0.8; from ASTRA `plx_pmra_corr` …, `tessCrowdsap` and the Gaia fetch), *Evolutionary tracks* (format 1.2: the adopted fit `trk` as parameters `m_track`, `m_core`, `m_env`, `age`, `age_max`, `age_he0`, `y_c`, `eep` of the primary, with family, plane, inputs and ASTRA's stale mark; the fits `trackFits` go back unchanged), *Element abundances* and *References* (ADS links; editors can fetch SIMBAD's bibliography — simbad.cds.unistra.fr, else the mirror simbad.harvard.edu — and add or remove bibcodes).
 
+## Catalogue services (CDS and mirrors)
+
+`stars/services/cds.py` reaches CDS services through their mirrors, as ASTRA does since CDS's SIMBAD and VizieR hosts failed in December 2026. Each call tries the server that answered last first; errors (not empty results) move on to the next one, and a failure of all of them is reported as "not reachable".
+
+- *VizieR* (photometry fetch, star creation): vizier.cds.unistra.fr, vizier.cfa.harvard.edu, vizier.idia.ac.za (astroquery with `vizier_server`).
+- *Names* (resolve, star creation, aliases): Sesame (`nph-sesame/-oxpI/S` at CDS, CfA, IDIA) gives SIMBAD's main id, position, spectral type and all aliases; SIMBAD TAP (simbad.cds.unistra.fr, simbad.harvard.edu, queried directly) is the fallback and also serves the bibliography.
+
 ## Star matching on import
 
 1. `InteropRecord` ASTRA UUID (re-import)

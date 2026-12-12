@@ -79,11 +79,12 @@ See [docs/architecture.md](docs/architecture.md) for domain models, service laye
 
 Open points, by priority (status 2026-12-04). Details of what is done: docs/interoperability.md.
 
+**Done (2026-12-12):** CDS-independent catalogue access (`stars/services/cds.py`), after CDS's SIMBAD and VizieR hosts were down for days: VizieR photometry goes to the CDS, CfA and IDIA mirrors (the working one is remembered; "not reachable" is reported instead of "no photometry found"); names, star creation and SIMBAD aliases resolve through Sesame (CDS or the VizieR mirrors, under 2 s) and fall back to SIMBAD TAP on simbad.cds.unistra.fr / simbad.harvard.edu, queried directly (astroquery's Simbad client needs a capabilities endpoint the mirror does not serve); the bibliography fetch uses the same SIMBAD client.
+
 **Done (2026-12-03/04):** Gaia DR4 as AOTS's Gaia release (fetch from the ESA archive, verified live for gam02 And: its id changed in DR4 and is resolved through `dr3_neighbourhood`); DR4 zero points and pivot wavelengths (`GAIA4.*`, from the DR4 photometric system v3.5); export writes SED photometry as `sedPoints` without duplicate `points` and declares format 1.2 (round trip of the 1.2 test package without differences); macroturbulence `vmacro`; editable references with SIMBAD bibliography fetch; data-quality panel (RUWE, Gaia correlations, TESS CROWDSAP); evolutionary track fits (`trk`) as parameters and star-page panel; export of Gaia astrometry of AOTS stars (was looked up as component 1 and never written).
 
 **1 – soon**
 
-- [ ] SIMBAD alias sync (`stars/services/simbad_identifiers.py`, astroquery) only asks simbad.cds.unistra.fr, which was down on 2026-12-04; fall back to the mirror simbad.harvard.edu like the new bibliography fetch (`stars/services/references.py`).
 - [ ] Evolutionary track fits: check with a real ASTRA package that has a track fit (implemented from ASTRA's StarTrackSummary / TrackFitRecord JSON only).
 
 **2 – next**

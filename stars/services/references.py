@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+# SIMBAD TAP with mirror fallback (stars.services.cds).
+from stars.services.cds import SIMBAD_SERVERS as SIMBAD_TAP_MIRRORS  # noqa: F401
+from stars.services.cds import CdsUnavailable as SimbadUnavailable
+
 
 def describe_bibcode(bibcode: str) -> dict:
     """
@@ -32,38 +36,11 @@ def describe_bibcode(bibcode: str) -> dict:
     }
 
 
-# SIMBAD TAP, main site first, then the mirror ASTRA also uses.
-SIMBAD_TAP_MIRRORS = ('https://simbad.cds.unistra.fr', 'https://simbad.harvard.edu')
-SIMBAD_TIMEOUT_S = 60
-
-
-class SimbadUnavailable(Exception):
-    """No SIMBAD mirror answered."""
-
-
-def simbad_tap(adql: str, *, session=None) -> list[dict[str, str]]:
+def simbad_tap(adql: str, *, session=None) -> list[dict]:
     """Run an ADQL query on SIMBAD (first mirror that answers); rows as dicts."""
-    import csv
-    import io
+    from stars.services import cds
 
-    import requests
-
-    http = session or requests
-    errors = []
-    for base in SIMBAD_TAP_MIRRORS:
-        try:
-            response = http.post(
-                f'{base}/simbad/sim-tap/sync',
-                data={'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'csv', 'QUERY': adql},
-                timeout=SIMBAD_TIMEOUT_S,
-            )
-        except requests.RequestException as exc:
-            errors.append(f'{base}: {exc}')
-            continue
-        if response.status_code == 200:
-            return list(csv.DictReader(io.StringIO(response.text)))
-        errors.append(f'{base}: HTTP {response.status_code}')
-    raise SimbadUnavailable('SIMBAD is not reachable (' + '; '.join(errors) + ').')
+    return cds.simbad_query(adql, session=session)
 
 
 def simbad_bibcodes(name: str, *, query=None) -> list[str]:

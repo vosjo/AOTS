@@ -17,6 +17,9 @@ class Response:
 
 class SimbadTests(TestCase):
     def setUp(self):
+        from stars.services import cds
+
+        cds._preferred.clear()
         self.project = Project.objects.create(name='Refs', description='')
         self.star = Star.objects.create(project=self.project, name='My Star', ra=1.0, dec=2.0)
 

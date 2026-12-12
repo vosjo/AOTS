@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from astroquery.simbad import Simbad
-
 from stars.auxil import _simbad_field, query_simbad_object
 from stars.models import Identifier, Star
 
@@ -25,15 +23,31 @@ class SimbadIdentifiersResult:
     warnings: list[str] = field(default_factory=list)
 
 
+def _objectids(name: str) -> list[dict] | None:
+    """All SIMBAD identifiers of the object known as ``name`` (rows with an "id")."""
+    from stars.services import cds
+
+    try:
+        found = cds.sesame(name)
+    except cds.CdsUnavailable:
+        found = None
+    if found is not None:
+        return [{'id': ident} for ident in dict.fromkeys([found['main_id'], *found['aliases']]) if ident]
+    try:
+        return cds.simbad_query(
+            'SELECT id FROM ident WHERE oidref IN '
+            f"(SELECT oidref FROM ident WHERE id = '{cds.adql_string(name)}')",
+        )
+    except cds.CdsUnavailable:
+        return None
+
+
 def _query_simbad_identifiers(name: str) -> list[str] | None:
     name = (name or '').strip()
     if not name:
         return None
-    try:
-        tbl = Simbad.query_objectids(name)
-    except Exception:
-        return None
-    if tbl is None or len(tbl) == 0:
+    tbl = _objectids(name)
+    if not tbl:
         return None
     return [
         str(row['id']).strip()

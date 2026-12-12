@@ -6,9 +6,9 @@ from dataclasses import dataclass
 
 import astropy.units as u
 from astropy.coordinates import SkyCoord
-from astroquery.vizier import Vizier
 
 from stars.auxil import _vizier_mag_err, catalogs
+from stars.services import cds
 
 
 @dataclass
@@ -28,16 +28,15 @@ def import_photometry_from_vizier_for_star(star) -> VizierPhotometryResult:
     bands_updated = 0
     for content in catalogs.values():
         try:
-            v = Vizier(
-                catalog=content['simbad_id'],
-                columns=content['columns'] + content['err_columns'],
-            )
-            photo = v.query_region(
+            photo = cds.vizier_query_region(
+                content['simbad_id'],
+                content['columns'] + content['err_columns'],
                 SkyCoord(ra=star.ra, dec=star.dec, unit=(u.deg, u.deg), frame='icrs'),
-                radius=1 * u.arcsec,
+                1 * u.arcsec,
             )
-        except Exception:
-            continue
+        except cds.CdsUnavailable as exc:
+            # No mirror answers: report it instead of "no photometry found".
+            return VizierPhotometryResult(status='error', message=str(exc), bands_updated=bands_updated)
         if len(photo) == 0:
             continue
         for i, column in enumerate(content['columns']):

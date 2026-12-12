@@ -2,8 +2,6 @@ import astropy.units as u
 import numpy as np
 from astropy.coordinates import SkyCoord
 from astropy.coordinates.angles import Angle
-from astroquery.simbad import Simbad
-from astroquery.vizier import Vizier
 from django.contrib import messages
 from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404, reverse
@@ -23,7 +21,7 @@ from stars.photometry_bands import (
 from stars.photometry_bands import (
     PASSBANDS as passbands,
 )
-from stars.services import star_io
+from stars.services import cds, star_io
 
 from .models import Star
 
@@ -107,12 +105,27 @@ def _simbad_match_payload(row):
     }
 
 
-def query_simbad_object(name):
-    custom = Simbad()
-    custom.add_votable_fields('sp_type')
+def _sesame_row(name):
+    """SIMBAD's main id, position and spectral type via Sesame (None if unknown or unreachable)."""
     try:
-        tbl = custom.query_object(name)
-    except Exception:
+        found = cds.sesame(name)
+    except cds.CdsUnavailable:
+        return None
+    if found is None:
+        return None
+    return {key: found[key] for key in ('main_id', 'ra', 'dec', 'sp_type')}
+
+
+def query_simbad_object(name):
+    row = _sesame_row(name)
+    if row is not None:
+        return row
+    try:
+        tbl = cds.simbad_query(
+            'SELECT TOP 1 main_id, ra, dec, sp_type FROM basic JOIN ident ON basic.oid = ident.oidref '
+            f"WHERE id = '{cds.adql_string(name)}'",
+        )
+    except cds.CdsUnavailable:
         return None
     if tbl is None or len(tbl) == 0:
         return None
@@ -124,6 +137,12 @@ def resolve_simbad_name(name):
     if not name:
         return {'status': 'empty'}
 
+    # Sesame first: fast and mirrored; SIMBAD's TAP search (which also finds
+    # ambiguous names) only when it does not know the name.
+    row = _sesame_row(name)
+    if row is not None:
+        return {'status': 'unique', **_simbad_match_payload(row)}
+
     esc = name.replace("'", "''")
     tap_query = (
         "SELECT DISTINCT TOP 25 b.oid, b.main_id, b.ra, b.dec, b.sp_type "
@@ -131,8 +150,8 @@ def resolve_simbad_name(name):
         f"WHERE i.id = '{esc}'"
     )
     try:
-        tap = Simbad.query_tap(tap_query)
-    except Exception:
+        tap = cds.simbad_query(tap_query)
+    except cds.CdsUnavailable:
         tap = None
 
     if tap is not None and len(tap) == 1:
@@ -345,16 +364,14 @@ def _vizier_mag_err(photo_row, column, err_column):
 def _store_vizier_photometry(star_obj, ra, dec, *, replace_existing=False):
     for content in catalogs.values():
         try:
-            v = Vizier(
-                catalog=content['simbad_id'],
-                columns=content['columns'] + content['err_columns'],
-            )
-            photo = v.query_region(
+            photo = cds.vizier_query_region(
+                content['simbad_id'],
+                content['columns'] + content['err_columns'],
                 SkyCoord(ra=ra, dec=dec, unit=(u.deg, u.deg), frame='icrs'),
-                radius=1 * u.arcsec,
+                1 * u.arcsec,
             )
-        except Exception:
-            continue
+        except cds.CdsUnavailable:
+            return   # no VizieR mirror answers
         if len(photo) == 0:
             continue
         for i, column in enumerate(content['columns']):

@@ -1,6 +1,5 @@
 from unittest.mock import patch
 
-from astropy.table import Table
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
@@ -11,7 +10,7 @@ from stars.services.simbad_identifiers import sync_simbad_identifiers
 
 
 def _mock_objectids_table(*names):
-    return Table({'id': list(names)})
+    return [{'id': name} for name in names]
 
 
 class SimbadIdentifiersServiceTests(TestCase):
@@ -24,7 +23,7 @@ class SimbadIdentifiersServiceTests(TestCase):
             dec=38.78,
         )
 
-    @patch('stars.services.simbad_identifiers.Simbad.query_objectids')
+    @patch('stars.services.simbad_identifiers._objectids')
     def test_sync_adds_new_identifiers(self, mock_query):
         mock_query.return_value = _mock_objectids_table(
             'Vega',
@@ -42,7 +41,7 @@ class SimbadIdentifiersServiceTests(TestCase):
         hip = Identifier.objects.get(star=self.star, name='HIP 91262')
         self.assertIn('sim-id?Ident=HIP91262', hip.href)
 
-    @patch('stars.services.simbad_identifiers.Simbad.query_objectids')
+    @patch('stars.services.simbad_identifiers._objectids')
     def test_sync_not_found(self, mock_query):
         mock_query.return_value = None
         with patch('stars.services.simbad_identifiers.query_simbad_object', return_value=None):
@@ -64,7 +63,7 @@ class SimbadIdentifiersApiTests(TestCase):
         self.project.readwrite_users.add(self.user)
         self.client = APIClient()
 
-    @patch('stars.services.simbad_identifiers.Simbad.query_objectids')
+    @patch('stars.services.simbad_identifiers._objectids')
     def test_sync_requires_auth(self, mock_query):
         mock_query.return_value = _mock_objectids_table('Vega', 'HIP 91262')
         response = self.client.post(
@@ -72,7 +71,7 @@ class SimbadIdentifiersApiTests(TestCase):
         )
         self.assertEqual(response.status_code, 403)
 
-    @patch('stars.services.simbad_identifiers.Simbad.query_objectids')
+    @patch('stars.services.simbad_identifiers._objectids')
     def test_sync_success(self, mock_query):
         mock_query.return_value = _mock_objectids_table('Vega', 'HIP 91262')
         self.client.force_authenticate(user=self.user)
@@ -105,7 +104,7 @@ class SimbadIdentifiersBulkApiTests(TestCase):
         self.project.readwrite_users.add(self.admin)
         self.client = APIClient()
 
-    @patch('stars.services.simbad_identifiers.Simbad.query_objectids')
+    @patch('stars.services.simbad_identifiers._objectids')
     def test_bulk_requires_superuser(self, mock_query):
         mock_query.return_value = _mock_objectids_table('Vega', 'HIP 91262')
         self.client.force_authenticate(user=self.user)
@@ -117,7 +116,7 @@ class SimbadIdentifiersBulkApiTests(TestCase):
         )
         self.assertEqual(response.status_code, 403)
 
-    @patch('stars.services.simbad_identifiers.Simbad.query_objectids')
+    @patch('stars.services.simbad_identifiers._objectids')
     def test_bulk_success(self, mock_query):
         mock_query.return_value = _mock_objectids_table('Vega', 'HIP 91262')
         self.client.force_authenticate(user=self.admin)

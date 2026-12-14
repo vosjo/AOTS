@@ -265,6 +265,14 @@ def create_star_from_form(request):
     return Response({'detail': message, 'pk': sobj.pk}, status=status.HTTP_201_CREATED)
 
 
+def _gaia_release(value) -> str | None:
+    """'DR3' or 'DR4' from an upload field ('' / None -> 'DR3'); None for anything else."""
+    release = str(value or '').strip().upper().replace('GAIA', '').strip()
+    if not release:
+        return 'DR3'
+    return release if release in ('DR3', 'DR4') else None
+
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def bulk_upload_stars(request):
@@ -291,6 +299,12 @@ def bulk_upload_stars(request):
     except PermissionDenied:
         return Response({'detail': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
+    # Release of the Gaia columns (parallax, proper motion, phot_*_mean_mag); a
+    # "gaia_release" column overrides it per row. Without a choice: DR3, as before.
+    default_release = _gaia_release(request.POST.get('gaia_release'))
+    if default_release is None:
+        return Response({'detail': 'gaia_release must be DR3 or DR4.'}, status=status.HTTP_400_BAD_REQUEST)
+
     messages = []
     errors = 0
     for uploaded in files:
@@ -304,6 +318,8 @@ def bulk_upload_stars(request):
             main_id = (row.get('main_id') or '').strip()
             if not main_id:
                 continue
+            row_release = _gaia_release(row.get('gaia_release')) if row.get('gaia_release') else None
+            row['gaia_release'] = row_release or default_release
             sobj = star_io.create_star(name=main_id, project=project, ra=0.0, dec=0.0)
             try:
                 success, message = populate_system(row, sobj.pk)

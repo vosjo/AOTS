@@ -38,6 +38,8 @@ interface LinkedAnalysis {
 interface LightcurveDetail {
   pk: number
   title: string
+  /** Magnitudes stored with the curve (MAG column, e.g. ATLAS from ASTRA). */
+  has_magnitudes?: boolean
   star: StarRef | ''
   valid: boolean
   note: string
@@ -118,15 +120,24 @@ const LC_STYLES = [
 ] as const
 const lcStyle = ref<'auto' | 'points' | 'lines'>('auto')
 const curveScope = ref<'this' | 'all'>('this')
+// Flux or magnitudes (only offered when the curve has magnitudes, e.g. ATLAS from ASTRA).
+const LC_QUANTITIES = [
+  { value: 'flux', label: 'Flux' },
+  { value: 'mag', label: 'Magnitude' },
+] as const
+const lcQuantity = ref<'flux' | 'mag'>('flux')
 
 function plotQuery(part: string) {
   const q = new URLSearchParams({ part, theme: themeStore.mode, style: lcStyle.value })
   if (curveScope.value === 'all') q.set('all', '1')
+  if (lcQuantity.value === 'mag' && lc.value?.has_magnitudes) q.set('quantity', 'mag')
   return q
 }
 
 const { data: timePlot, isFetching: timeLoading } = useQuery({
-  queryKey: computed(() => ['lightcurve-time', pk.value, themeStore.mode, lcStyle.value, curveScope.value]),
+  queryKey: computed(() => [
+    'lightcurve-time', pk.value, themeStore.mode, lcStyle.value, curveScope.value, lcQuantity.value,
+  ]),
   queryFn: () =>
     api<{ lc_time: BokehEmbed }>(
       `/api/observations/lightcurves/${pk.value}/plot/?${plotQuery('lc_time')}`,
@@ -136,6 +147,7 @@ const { data: timePlot, isFetching: timeLoading } = useQuery({
 const { data: phasePlot, isFetching: phaseLoading } = useQuery({
   queryKey: computed(() => [
     'lightcurve-phase', pk.value, appliedPhase.value, themeStore.mode, lcStyle.value, curveScope.value,
+    lcQuantity.value,
   ]),
   queryFn: () => {
     const q = plotQuery('lc_phase')
@@ -491,6 +503,12 @@ async function remove() {
               label="Light curves to show"
             />
             <SegmentedControl
+              v-if="lc?.has_magnitudes"
+              v-model="lcQuantity"
+              :options="LC_QUANTITIES"
+              label="Plot flux or magnitudes"
+            />
+            <SegmentedControl
               v-model="lcStyle"
               :options="LC_STYLES"
               label="Draw as points or lines"
@@ -501,7 +519,13 @@ async function remove() {
           v-if="curveScope === 'all'"
           class="mb-2 text-xs text-aots-muted"
         >
-          Each curve is divided by its median flux; click a legend entry to hide it.
+          <template v-if="lcQuantity === 'mag' && lc?.has_magnitudes">
+            Each curve is shifted by its median magnitude (curves without magnitudes are left out);
+          </template>
+          <template v-else>
+            Each curve is divided by its median flux;
+          </template>
+          click a legend entry to hide it.
         </p>
         <div class="w-full max-w-full min-w-0 overflow-hidden">
           <div

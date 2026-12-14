@@ -170,6 +170,8 @@ const addError = ref('')
 const addErrorKind = ref<AlertKind>('error')
 const addBusy = ref(false)
 const csvFile = ref<FileList | null>(null)
+/** Gaia release of the CSV's Gaia columns (a gaia_release column overrides it per row). */
+const csvGaiaRelease = ref<'DR4' | 'DR3'>('DR4')
 
 const addForm = ref({
   name: '',
@@ -511,6 +513,7 @@ async function uploadCsv() {
   addErrorKind.value = 'error'
   const fd = new FormData()
   fd.append('project', String(projectStore.currentProject.pk))
+  fd.append('gaia_release', csvGaiaRelease.value)
   for (const f of csvFile.value) fd.append('system', f)
   try {
     const res = await api<string>('/api/systems/stars/bulk-upload/', { method: 'POST', body: fd })
@@ -1199,6 +1202,14 @@ async function addSystem() {
       <section class="space-y-3">
         <h4 class="text-sm font-medium text-aots-muted">Bulk upload (.csv)</h4>
         <input type="file" accept=".csv" class="aots-field w-full" @change="(e) => csvFile = (e.target as HTMLInputElement).files" />
+        <label class="block">
+          <span class="aots-label">Gaia release of the Gaia columns (parallax, proper motion, phot_*_mean_mag)</span>
+          <select v-model="csvGaiaRelease" class="aots-select w-full sm:w-auto">
+            <option value="DR4">Gaia DR4</option>
+            <option value="DR3">Gaia DR3</option>
+          </select>
+          <span class="block text-xs text-aots-muted mt-1">A <code>gaia_release</code> column (DR3 / DR4) overrides this per row.</span>
+        </label>
         <div class="flex flex-wrap items-center gap-x-6 gap-y-2">
           <AppButton
             variant="secondary"

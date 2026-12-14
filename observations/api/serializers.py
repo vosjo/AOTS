@@ -616,6 +616,7 @@ class LightCurveSerializer(ObjectPermissionFieldsMixin, ModelSerializer):
 
 class LightCurveDetailSerializer(LightCurveSerializer):
     title = SerializerMethodField()
+    has_magnitudes = SerializerMethodField()
     target_coords = SerializerMethodField()
     obs_coords = SerializerMethodField()
     hjd_date = SerializerMethodField()
@@ -636,6 +637,7 @@ class LightCurveDetailSerializer(LightCurveSerializer):
 
     class Meta(LightCurveSerializer.Meta):
         fields = LightCurveSerializer.Meta.fields + [
+            'has_magnitudes',
             'title',
             'objectname',
             'passband',
@@ -667,6 +669,7 @@ class LightCurveDetailSerializer(LightCurveSerializer):
             'default_phase_period_days',
         ]
         read_only_fields = LightCurveSerializer.Meta.read_only_fields + (
+            'has_magnitudes',
             'title',
             'objectname',
             'passband',
@@ -703,6 +706,11 @@ class LightCurveDetailSerializer(LightCurveSerializer):
             'telescope',
             'project',
         )
+
+    def get_has_magnitudes(self, obj):
+        from observations.services.fits_io import read_lightcurve_magnitudes
+
+        return read_lightcurve_magnitudes(obj) is not None
 
     def get_title(self, obj):
         return str(obj)

@@ -65,6 +65,7 @@ def lightcurve_plot(request, pk):
     if style not in LC_STYLES:
         style = 'auto'
     all_curves = request.GET.get('all', '') in ('1', 'true')
+    quantity = 'mag' if request.GET.get('quantity') == 'mag' else 'flux'
 
     figures = {}
     plot_theme = request.query_params.get('theme')
@@ -73,7 +74,7 @@ def lightcurve_plot(request, pk):
     if 'lc_time' in parts or 'lc_phase' in parts:
         lc_time, lc_phase = plot_lightcurve(
             pk, period=period, binsize=binsize, project=lightcurve.project,
-            theme=plot_theme, style=style, all_curves=all_curves,
+            theme=plot_theme, style=style, all_curves=all_curves, quantity=quantity,
         )
         if 'lc_time' in parts:
             figures['lc_time'] = lc_time

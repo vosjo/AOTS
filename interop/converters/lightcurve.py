@@ -13,6 +13,10 @@ from interop.lc_time import bjd_to_native_time
 
 # FITS column of user-flagged points (1 = flagged), read by fits_io.read_lightcurve_flags.
 USER_FLAG_COLUMN = 'USER_FLAG'
+# Magnitudes with errors (fits_io.read_lightcurve_magnitudes) and ASTRA's quality flag.
+MAG_COLUMN = 'MAG'
+MAG_ERR_COLUMN = 'MAG_ERR'
+QUALITY_COLUMN = 'QUALITY'
 
 
 def lightcurve_filter_groups(lc_obj: dict, reader: BlobReader) -> list[tuple[str, np.ndarray | None]]:
@@ -74,6 +78,14 @@ def write_lightcurve_fits(
         uflag = uflag[indices]
     if len(uflag) == len(flux) and uflag.any():
         cols.append(fits.Column(name=USER_FLAG_COLUMN, format='B', array=(uflag > 0).astype(np.uint8)))
+    # Magnitudes (e.g. ATLAS) where ASTRA has them, and its quality flag (kept, not shown yet).
+    mag, merr, qual = _points('b_mag'), _points('b_merr'), _points('b_qual')
+    if len(mag) == len(flux) and np.isfinite(mag).any():
+        cols.append(fits.Column(name=MAG_COLUMN, format='D', array=mag))
+        if len(merr) == len(flux):
+            cols.append(fits.Column(name=MAG_ERR_COLUMN, format='D', array=merr))
+    if len(qual) == len(flux) and np.nan_to_num(qual).any():
+        cols.append(fits.Column(name=QUALITY_COLUMN, format='J', array=np.nan_to_num(qual).astype(np.int32)))
     hdu = fits.BinTableHDU.from_columns(cols)
     primary = fits.PrimaryHDU()
     # Light curve ingestion matches the star by RA/DEC and finds duplicates by

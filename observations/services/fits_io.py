@@ -83,6 +83,26 @@ def read_lightcurve_flags(lightcurve, n: int):
     return None
 
 
+def read_lightcurve_magnitudes(lightcurve, n: int | None = None):
+    """(magnitudes, errors or None) of a light curve's MAG column, or None without one."""
+    try:
+        with fits.open(lightcurve.lcfile.path) as hdul:
+            for hdu in hdul[1:]:
+                if not isinstance(hdu, fits.BinTableHDU) or hdu.data is None:
+                    continue
+                names = {name.upper(): name for name in hdu.columns.names}
+                if 'MAG' not in names:
+                    continue
+                mag = np.asarray(hdu.data[names['MAG']], dtype=float).ravel()
+                if (n is not None and mag.size != n) or not np.isfinite(mag).any():
+                    return None
+                err = np.asarray(hdu.data[names['MAG_ERR']], dtype=float).ravel() if 'MAG_ERR' in names else None
+                return mag, err
+    except Exception:
+        return None
+    return None
+
+
 def read_specfile_header(specfile, hdu=0):
     return read_fits_header(specfile.specfile, hdu=hdu)
 

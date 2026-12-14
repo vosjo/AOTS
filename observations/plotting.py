@@ -474,14 +474,17 @@ def star_lightcurves(lightcurve):
 
 
 def plot_lightcurve(lightcurve_id, period=None, binsize=0.01, project=None, *, theme=None,
-                    style='auto', all_curves=False):
+                    style='auto', all_curves=False, quantity='flux'):
     """
     Time and phase plots of a light curve, or of all light curves of its star.
 
     ``style`` is 'points', 'lines' or 'auto' (by number of points, per curve).
     Several curves share one time axis (BJD − 2457000) and are divided by their
-    median flux so different surveys and units compare.
+    median flux so different surveys and units compare. ``quantity='mag'``
+    plots magnitudes (inverted axis; several curves as offsets from their
+    median), for curves that have them.
     """
+    magnitudes = quantity == 'mag'
     from analysis.auxil.plot_analyses import enable_legend_toggle
     from interop.lc_time import TESS_BTJD_ORIGIN, native_time_to_bjd
 
@@ -497,6 +500,11 @@ def plot_lightcurve(lightcurve_id, period=None, binsize=0.01, project=None, *, t
         time, flux, _header = lc.get_lightcurve()
         time = np.asarray(time, dtype=float)
         flux = np.asarray(flux, dtype=float)
+        if magnitudes:
+            mags = fits_io.read_lightcurve_magnitudes(lc, flux.size)
+            if mags is None:
+                continue   # a curve without magnitudes is left out of the magnitude plot
+            flux = mags[0]
         flagged = fits_io.read_lightcurve_flags(lc, flux.size)
         if flagged is None:
             flagged = np.zeros(flux.size, dtype=bool)
@@ -506,7 +514,9 @@ def plot_lightcurve(lightcurve_id, period=None, binsize=0.01, project=None, *, t
                 fits_path=lc.lcfile.path,
             ) - TESS_BTJD_ORIGIN
             median = np.nanmedian(flux[~flagged]) if (~flagged).any() else np.nanmedian(flux)
-            if np.isfinite(median) and median != 0:
+            if magnitudes and np.isfinite(median):
+                flux = flux - median
+            elif np.isfinite(median) and median != 0:
                 flux = flux / median
         color = LC_COLORS[i % len(LC_COLORS)] if combined else plot_theme.marker_fill
         legend = _lc_label(lc) if combined else ('Light curve' if flagged.any() else None)
@@ -520,7 +530,11 @@ def plot_lightcurve(lightcurve_id, period=None, binsize=0.01, project=None, *, t
             _draw_lc_flagged(fig1, time[flagged], flux[flagged], color=color, legend=f'{legend} flagged')
 
     fig1.toolbar.logo = None
-    fig1.yaxis.axis_label = 'Relative flux (÷ median)' if combined else 'Flux'
+    if magnitudes:
+        fig1.yaxis.axis_label = 'Δ magnitude (− median)' if combined else 'Magnitude'
+        fig1.y_range.flipped = True   # brighter up
+    else:
+        fig1.yaxis.axis_label = 'Relative flux (÷ median)' if combined else 'Flux'
     fig1.xaxis.axis_label = 'BJD − 2457000' if combined else 'Time (TJD)'
     fig1.yaxis.axis_label_text_font_size = '10pt'
     fig1.xaxis.axis_label_text_font_size = '10pt'
@@ -562,6 +576,8 @@ def plot_lightcurve(lightcurve_id, period=None, binsize=0.01, project=None, *, t
             if np.isfinite(flux_min) and np.isfinite(flux_max) and flux_min != flux_max:
                 pad = 0.05 * (flux_max - flux_min)
                 fig2.y_range = Range1d(flux_min - pad, flux_max + pad)
+                if magnitudes:
+                    fig2.y_range = Range1d(flux_max + pad, flux_min - pad)
             elif np.isfinite(flux_min):
                 fig2.y_range = Range1d(flux_min - 1.0, flux_min + 1.0)
 
@@ -575,6 +591,8 @@ def plot_lightcurve(lightcurve_id, period=None, binsize=0.01, project=None, *, t
 
     fig2.toolbar.logo = None
     fig2.yaxis.axis_label = fig1.yaxis.axis_label
+    if magnitudes and phase_period is not None:
+        fig2.y_range.flipped = True
     fig2.xaxis.axis_label = 'Phase'
     fig2.yaxis.axis_label_text_font_size = '10pt'
     fig2.xaxis.axis_label_text_font_size = '10pt'

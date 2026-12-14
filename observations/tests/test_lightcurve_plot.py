@@ -86,3 +86,46 @@ class LightcurveUserFlagTests(TestCase):
             self.assertEqual(len(hollow[0].data_source.data['x']), n_flagged)
         main = next(r for r in time_fig.renderers if isinstance(r, GlyphRenderer) and r.glyph.fill_alpha != 0)
         self.assertEqual(len(main.data_source.data['x']), 45)
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp(prefix='aots-test-media-'))
+class LightcurveMagnitudeTests(TestCase):
+    def setUp(self):
+        bp = BlobPool()
+        with_mag = _curve(bp, 30, 2459000.0, 1.0)
+        mags = 15.0 + 0.1 * np.sin(np.arange(30))
+        with_mag['b_mag'] = bp.add_doubles(list(mags))
+        with_mag['b_merr'] = bp.add_doubles([0.02] * 30)
+        with_mag['b_qual'] = bp.add_doubles([0.0] * 29 + [4.0])
+        without_mag = _curve(bp, 30, 2459100.0, 2.0)
+        star = {
+            'id': 'mag-star', 'alias': 'Mag Star', 'ra': 30.0, 'dec': 42.0, 'spectra': [],
+            'photometry': {'lightcurves': {'ATLAS': with_mag, 'TESS': without_mag}},
+        }
+        self.project = Project.objects.create(name='LC magnitudes', description='')
+        import_astra_package(self.project, write_astra_package([star], blob_pool=bp))
+        self.atlas = LightCurve.objects.get(project=self.project, instrument='ATLAS')
+        self.tess = LightCurve.objects.get(project=self.project, instrument='TESS')
+        self.mags = mags
+
+    def _y(self, fig):
+        return np.asarray(next(r for r in fig.renderers if isinstance(r, GlyphRenderer)).data_source.data['y'], dtype=float)
+
+    def test_magnitudes_are_stored_and_plotted(self):
+        from astropy.io import fits
+
+        from observations.api.serializers import LightCurveDetailSerializer
+
+        self.assertTrue(LightCurveDetailSerializer(self.atlas).data['has_magnitudes'])
+        self.assertFalse(LightCurveDetailSerializer(self.tess).data['has_magnitudes'])
+        with fits.open(self.atlas.lcfile.path) as hdul:
+            self.assertEqual(int(hdul[1].data['QUALITY'][-1]), 4)   # kept, not shown yet
+        time_fig, phase_fig = plot_lightcurve(self.atlas.pk, period=0.5, quantity='mag')
+        np.testing.assert_allclose(np.sort(self._y(time_fig)), np.sort(self.mags))
+        self.assertTrue(time_fig.y_range.flipped)
+        self.assertEqual(time_fig.yaxis[0].axis_label, 'Magnitude')
+
+    def test_all_curves_in_magnitudes_skip_curves_without(self):
+        time_fig, _ = plot_lightcurve(self.atlas.pk, all_curves=True, quantity='mag')
+        self.assertEqual([i.label['value'] for i in time_fig.legend[0].items], ['ATLAS G'])
+        self.assertAlmostEqual(float(np.median(self._y(time_fig))), 0.0, places=6)

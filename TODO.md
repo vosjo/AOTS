@@ -79,6 +79,8 @@ See [docs/architecture.md](docs/architecture.md) for domain models, service laye
 
 Open points, by priority (status 2026-12-04). Details of what is done: docs/interoperability.md.
 
+**Done (2026-12-13, later):** CSV star upload names the Gaia release of its Gaia columns (dialog choice, default DR4; `gaia_release` column per row; API default DR3); parallax from CSVs stored in mas; light-curve magnitudes (`MAG`/`MAG_ERR` from ASTRA's `b_mag`/`b_merr`, flux/magnitude switch on the light-curve page, Δmag for several curves).
+
 **Done (2026-12-13):** export of kinematics, adopted element abundances and track values of stars not imported from ASTRA (`galU`…, `abund_<el>`, `trk`; ASTRA stars keep theirs through the originals); Toomre diagram on the dashboard (galactocentric V vs √(U²+W²), 2σ contours of thin disk, thick disk and halo computed from Anguiano et al. 2020 as in ASTRA, `dash/kinematic_contours.py`).
 
 **Done (2026-12-12):** CDS-independent catalogue access (`stars/services/cds.py`), after CDS's SIMBAD and VizieR hosts were down for days: VizieR photometry goes to the CDS, CfA and IDIA mirrors (the working one is remembered; "not reachable" is reported instead of "no photometry found"); names, star creation and SIMBAD aliases resolve through Sesame (CDS or the VizieR mirrors, under 2 s) and fall back to SIMBAD TAP on simbad.cds.unistra.fr / simbad.harvard.edu, queried directly (astroquery's Simbad client needs a capabilities endpoint the mirror does not serve); the bibliography fetch uses the same SIMBAD client.
@@ -96,10 +98,9 @@ Open points, by priority (status 2026-12-04). Details of what is done: docs/inte
 
 **3 – later**
 
-- [ ] Light curves: show magnitudes (`b_mag`/`b_merr`) as an alternative to flux where ASTRA has them (e.g. ATLAS of other stars; the gam02 And package has none), and ASTRA's quality flag (`b_qual`) besides the user flag (`USER_FLAG`, done)
-- [ ] Spectrum plot: error band for echelle spectra with separate orders (1-D spectra have it).
+- [ ] Light curves: show ASTRA's quality flag (`b_qual`, stored as FITS column `QUALITY`); its meaning depends on the archive (e.g. TESS bitmask), check with real data first.
+- [ ] Spectrum plot: error band for echelle spectra with separate orders (1-D spectra have it); needs an example of an echelle format that carries per-order errors.
 - [ ] Instruments: map the package's `instruments` list to AOTS observatories (packages so far carry none).
-- [ ] Star creation from a CSV: Gaia columns are stored as *Gaia DR3* / `GAIA3.*`; let the upload name the release.
 
 **Waiting for input**
 

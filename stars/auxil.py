@@ -257,7 +257,7 @@ def populate_system(star, star_pk):
     if check_vizier:
         _store_vizier_photometry(sobj, ra, dec)
     else:
-        _store_csv_photometry(sobj, star)
+        _store_csv_photometry(sobj, star, release=star.get('gaia_release') or 'DR3')
 
     if check_vizier:
         #   Gaia DR4 from the ESA archive; a "Gaia DR3" alias from SIMBAD is
@@ -270,18 +270,10 @@ def populate_system(star, star_pk):
                 star['pmra_x'] is not None or
                 star['pmdec_x'] is not None):
 
-            try:
-                dsgaia = ParameterSource.objects.get(
-                    name__exact='Gaia DR3',
-                    project=project,
-                )
-            except ParameterSource.DoesNotExist:
-                dsgaia = ParameterSource.objects.create(
-                    name='Gaia DR3',
-                    note='3nd Gaia data release',
-                    reference='https://doi.org/10.1051/0004-6361/202243940',
-                    project=project,
-                )
+            from stars.services.gaia_import import get_or_create_gaia_source
+
+            # The upload names the Gaia release of its columns (DR3 when it does not).
+            dsgaia = get_or_create_gaia_source(project, star.get('gaia_release') or 'DR3')
 
             #   Set parallax
             if star['parallax'] is not None:
@@ -293,7 +285,7 @@ def populate_system(star, star_pk):
                     value=star['parallax'],
                     error_l=star['parallax_error'],
                     error_u=star['parallax_error'],
-                    unit='',
+                    unit='mas',
                     run_after=False,
                 )
 
@@ -401,14 +393,18 @@ def _csv_photometry_value(row, csv_mag, csv_err):
     return float(value), 0.0
 
 
-def _store_csv_photometry(star_obj, row):
+def _store_csv_photometry(star_obj, row, *, release='DR3'):
+    from stars.services.gaia_import import gaia_band
+
     for band in csv_import_bands():
         values = _csv_photometry_value(row, band.csv_mag, band.csv_err)
         if values is None:
             continue
         mag, err = values
+        # Gaia columns (phot_g_mean_mag, ...) belong to the upload's release.
+        band_id = gaia_band(release, band.id.split('.', 1)[1]) if band.survey == 'GAIA3' else band.id
         star_obj.photometry_set.create(
-            band=band.id,
+            band=band_id,
             measurement=mag,
             error=err,
             unit='mag',

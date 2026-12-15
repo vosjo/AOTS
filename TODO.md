@@ -79,7 +79,7 @@ See [docs/architecture.md](docs/architecture.md) for domain models, service laye
 
 Open points, by priority (status 2026-12-04). Details of what is done: docs/interoperability.md.
 
-**Done (2026-12-13, later):** CSV star upload names the Gaia release of its Gaia columns (dialog choice, default DR4; `gaia_release` column per row; API default DR3); parallax from CSVs stored in mas; light-curve magnitudes (`MAG`/`MAG_ERR` from ASTRA's `b_mag`/`b_merr`, flux/magnitude switch on the light-curve page, Δmag for several curves).
+**Done (2026-12-13, later):** CSV star upload names the Gaia release of its Gaia columns (dialog choice, `gaia_release` column per row; DR4 by default, also for API calls); optional CSV columns (`sp_type`, `JNAME`, parallax/proper motion) no longer required; Gaia archive answers that are not CSV (HTML/error pages with status 200) reported as archive errors (queue-full page retried); parallax from CSVs stored in mas; light-curve magnitudes (`MAG`/`MAG_ERR` from ASTRA's `b_mag`/`b_merr`, flux/magnitude switch on the light-curve page, Δmag for several curves).
 
 **Done (2026-12-13):** export of kinematics, adopted element abundances and track values of stars not imported from ASTRA (`galU`…, `abund_<el>`, `trk`; ASTRA stars keep theirs through the originals); Toomre diagram on the dashboard (galactocentric V vs √(U²+W²), 2σ contours of thin disk, thick disk and halo computed from Anguiano et al. 2020 as in ASTRA, `dash/kinematic_contours.py`).
 

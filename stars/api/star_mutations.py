@@ -266,10 +266,10 @@ def create_star_from_form(request):
 
 
 def _gaia_release(value) -> str | None:
-    """'DR3' or 'DR4' from an upload field ('' / None -> 'DR3'); None for anything else."""
+    """'DR3' or 'DR4' from an upload field ('' / None -> DR4, AOTS's Gaia release); None for anything else."""
     release = str(value or '').strip().upper().replace('GAIA', '').strip()
     if not release:
-        return 'DR3'
+        return 'DR4'
     return release if release in ('DR3', 'DR4') else None
 
 
@@ -300,7 +300,7 @@ def bulk_upload_stars(request):
         return Response({'detail': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
     # Release of the Gaia columns (parallax, proper motion, phot_*_mean_mag); a
-    # "gaia_release" column overrides it per row. Without a choice: DR3, as before.
+    # "gaia_release" column overrides it per row. Without a choice: DR4.
     default_release = _gaia_release(request.POST.get('gaia_release'))
     if default_release is None:
         return Response({'detail': 'gaia_release must be DR3 or DR4.'}, status=status.HTTP_400_BAD_REQUEST)

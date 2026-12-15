@@ -225,3 +225,45 @@ class PrefetchedArchiveTests(TestCase):
             self.assertEqual(import_gaia_for_star(star, query=prefetched).status, 'ok')
         self.assertEqual(len(archive.queries), 2)   # answered from the prefetch
         self.assertIn(f'Gaia DR4 {DR4_ID}', set(stars[0].identifier_set.values_list('name', flat=True)))
+
+
+class GaiaArchiveAnswerTests(TestCase):
+    """Answers with status 200 that are not a CSV table are archive errors, not crashes."""
+
+    class Session:
+        def __init__(self, *replies):
+            self.replies = list(replies)
+
+        def post(self, *args, **kwargs):
+            status, text, ctype = self.replies.pop(0)
+            return type('R', (), {'status_code': status, 'text': text, 'headers': {'Content-Type': ctype}})()
+
+    def test_html_page_is_an_archive_error(self):
+        session = self.Session((200, '<html><body>Maintenance, "back soon</body></html>', 'text/html'))
+        with self.assertRaises(gaia_archive.GaiaArchiveError) as ctx:
+            gaia_archive.run_query('SELECT 1', session=session, sleep=lambda _s: None)
+        self.assertIn('unexpected answer', str(ctx.exception))
+
+    def test_queue_full_page_with_status_200_is_retried(self):
+        page = '<html>User (anonymous) has reached the maximum number of jobs allowed per user in the queue</html>'
+        session = self.Session((200, page, 'text/html'), (200, 'source_id\n42\n', 'text/csv'))
+        waits = []
+        self.assertEqual(gaia_archive.run_query('SELECT 1', session=session, sleep=waits.append), [{'source_id': '42'}])
+        self.assertEqual(waits, [gaia_archive.THROTTLED_WAIT_S])
+
+    def test_oversized_field_is_an_archive_error(self):
+        text = 'source_id,note\n42,"' + 'x' * 200_000 + '\n'
+        with self.assertRaises(gaia_archive.GaiaArchiveError) as ctx:
+            gaia_archive.run_query('SELECT 1', session=self.Session((200, text, 'text/csv')), sleep=lambda _s: None)
+        self.assertIn('unreadable table', str(ctx.exception))
+
+    def test_star_fetch_reports_it(self):
+        project = Project.objects.create(name='Archive answers', description='')
+        star = Star.objects.create(project=project, name='S', ra=1.0, dec=2.0)
+
+        def query(_adql):
+            raise gaia_archive.GaiaArchiveError('ESA Gaia archive sent an unexpected answer (no CSV table); please try again later.')
+
+        result = import_gaia_for_star(star, query=query)
+        self.assertEqual(result.status, 'error')
+        self.assertIn('unexpected answer', result.message)

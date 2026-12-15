@@ -35,11 +35,24 @@ class CsvUploadTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(self._gaia('S1'), ('Gaia DR4', 'mas', {'GAIA4.G', '2MASS.J'}))
 
-    def test_row_overrides_and_default_is_dr3(self):
-        rows = ['S2,10.0,20.0,B5,2.4,0.1,,,,,9.64,,DR4', 'S3,11.0,21.0,B5,2.4,0.1,,,,,9.64,,']
+    def test_row_overrides_and_default_is_dr4(self):
+        rows = ['S2,10.0,20.0,B5,2.4,0.1,,,,,9.64,,DR3', 'S3,11.0,21.0,B5,2.4,0.1,,,,,9.64,,']
         self._upload(rows, header=HEADER + ',gaia_release')
-        self.assertEqual(self._gaia('S2')[0], 'Gaia DR4')
-        self.assertEqual(self._gaia('S3'), ('Gaia DR3', 'mas', {'GAIA3.G'}))
+        self.assertEqual(self._gaia('S2')[0], 'Gaia DR3')
+        self.assertEqual(self._gaia('S3'), ('Gaia DR4', 'mas', {'GAIA4.G'}))
+
+    def test_minimal_columns(self):
+        # Only name and position: sp_type, JNAME, astrometry and photometry are optional.
+        response = self._upload(['Minimal,12.0,22.0'], header='main_id,ra,dec')
+        self.assertEqual(response.status_code, 200, response.data)
+        star = Star.objects.get(project=self.project, name='Minimal')
+        self.assertEqual(star.classification, '')
+        response = self._upload(['Empty cells,13.0,23.0,,,0.5,'], header='main_id,ra,dec,sp_type,JNAME,parallax,parallax_error')
+        self.assertEqual(response.status_code, 200, response.data)
+        star = Star.objects.get(project=self.project, name='Empty cells')
+        self.assertEqual(set(star.identifier_set.values_list('name', flat=True)), {'Empty cells'})
+        parallax = Parameter.objects.get(star=star, name='parallax', average=False)
+        self.assertEqual((parallax.value, parallax.error_u, parallax.parameter_source.name), (0.5, 0.0, 'Gaia DR4'))
 
     def test_rejects_unknown_release(self):
         self.assertEqual(self._upload(['S4,10.0,20.0,,,,,,,,,'], gaia_release='DR9').status_code, 400)

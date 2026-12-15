@@ -223,8 +223,9 @@ def populate_system(star, star_pk):
         if sp_type:
             sobj.classification_type = 'SP'
     else:
-        sobj.classification = star['sp_type']
-        if 'classification_type' in star:
+        # Optional columns: a missing or empty sp_type is no classification.
+        sobj.classification = star.get('sp_type') or ''
+        if star.get('classification_type'):
             sobj.classification_type = star['classification_type']
 
     #   Set identifier
@@ -235,7 +236,7 @@ def populate_system(star, star_pk):
     ident.save()
 
     #   Add JNAME as identifier if provided
-    if 'JNAME' in star:
+    if star.get('JNAME'):
         sobj.identifier_set.create(name=star['JNAME'])
 
     #   Add default Simbad name if query occurred
@@ -257,7 +258,7 @@ def populate_system(star, star_pk):
     if check_vizier:
         _store_vizier_photometry(sobj, ra, dec)
     else:
-        _store_csv_photometry(sobj, star, release=star.get('gaia_release') or 'DR3')
+        _store_csv_photometry(sobj, star, release=star.get('gaia_release') or 'DR4')
 
     if check_vizier:
         #   Gaia DR4 from the ESA archive; a "Gaia DR3" alias from SIMBAD is
@@ -266,53 +267,54 @@ def populate_system(star, star_pk):
 
         import_gaia_for_star(sobj)
     else:
-        if (star['parallax'] is not None or
-                star['pmra_x'] is not None or
-                star['pmdec_x'] is not None):
+        # Optional columns; errors default to 0 when a value comes without one.
+        if (star.get('parallax') is not None or
+                star.get('pmra_x') is not None or
+                star.get('pmdec_x') is not None):
 
             from stars.services.gaia_import import get_or_create_gaia_source
 
-            # The upload names the Gaia release of its columns (DR3 when it does not).
-            dsgaia = get_or_create_gaia_source(project, star.get('gaia_release') or 'DR3')
+            # The upload names the Gaia release of its columns (DR4 when it does not).
+            dsgaia = get_or_create_gaia_source(project, star.get('gaia_release') or 'DR4')
 
             #   Set parallax
-            if star['parallax'] is not None:
+            if star.get('parallax') is not None:
                 parameter_io.create_measurement(
                     star=sobj,
                     parameter_source=dsgaia,
                     name='parallax',
                     component=0,
                     value=star['parallax'],
-                    error_l=star['parallax_error'],
-                    error_u=star['parallax_error'],
+                    error_l=star.get('parallax_error') or 0.0,
+                    error_u=star.get('parallax_error') or 0.0,
                     unit='mas',
                     run_after=False,
                 )
 
             #   RA proper motion
-            if star['pmra_x'] is not None:
+            if star.get('pmra_x') is not None:
                 parameter_io.create_measurement(
                     star=sobj,
                     parameter_source=dsgaia,
                     name='pmra',
                     component=0,
                     value=star['pmra_x'],
-                    error_l=star['pmra_error'],
-                    error_u=star['pmra_error'],
+                    error_l=star.get('pmra_error') or 0.0,
+                    error_u=star.get('pmra_error') or 0.0,
                     unit='mas',
                     run_after=False,
                 )
 
             #   DEC proper motion
-            if star['pmdec_x'] is not None:
+            if star.get('pmdec_x') is not None:
                 parameter_io.create_measurement(
                     star=sobj,
                     parameter_source=dsgaia,
                     name='pmdec',
                     component=0,
                     value=star['pmdec_x'],
-                    error_l=star['pmdec_error'],
-                    error_u=star['pmdec_error'],
+                    error_l=star.get('pmdec_error') or 0.0,
+                    error_u=star.get('pmdec_error') or 0.0,
                     unit='mas',
                     run_after=False,
                 )
@@ -393,7 +395,7 @@ def _csv_photometry_value(row, csv_mag, csv_err):
     return float(value), 0.0
 
 
-def _store_csv_photometry(star_obj, row, *, release='DR3'):
+def _store_csv_photometry(star_obj, row, *, release='DR4'):
     from stars.services.gaia_import import gaia_band
 
     for band in csv_import_bands():

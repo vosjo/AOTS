@@ -7,12 +7,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 # query_text = '''SELECT TOP 4096 phot_g_mean_mag, phot_bp_mean_mag, phot_rp_mean_mag
-# FROM gaiadr3.gaia_source
+# FROM gaiadr4.gaia_source
 # ORDER BY random_index
 # '''
 
 # query_text = '''SELECT source_id, FLOOR((phot_g_mean_mag+5.0*log10(parallax)-10.0) * 10) AS g_mag_abs_index, FLOOR(bp_rp * 10) as bp_rp_index
-# FROM gaiadr3.gaia_source
+# FROM gaiadr4.gaia_source
 # WHERE parallax_over_error >= 5
 # AND phot_bp_mean_flux_over_error > 0
 # AND phot_rp_mean_flux_over_error > 0
@@ -22,7 +22,7 @@ import numpy as np
 
 
 query_text = '''SELECT source_id, phot_g_mean_mag + 5.0 * log10(parallax) - 10.0 as g_mag_abs, bp_rp
-FROM gaiadr3.gaia_source
+FROM gaiadr4.gaia_source
 WHERE parallax_over_error >= 80
 AND phot_bp_mean_flux_over_error > 0
 AND phot_rp_mean_flux_over_error > 0

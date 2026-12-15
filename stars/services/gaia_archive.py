@@ -12,10 +12,13 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import math
 import re
 import time
 from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
 
 RELEASE = 'DR4'
 LABEL = 'Gaia DR4'
@@ -123,7 +126,10 @@ def run_query(adql: str, *, session=None, sleep=time.sleep) -> list[dict[str, st
             )
         except requests.RequestException as exc:
             raise GaiaArchiveError(f'ESA Gaia archive not reachable: {exc}') from exc
-        if response.status_code == 429:
+        text = response.text if response.status_code == 200 else ''
+        # The queue-full message also comes as an HTML page with status 200.
+        busy = response.status_code == 429 or 'maximum number of jobs' in text[:4096]
+        if busy:
             if attempt == MAX_ATTEMPTS:
                 raise GaiaArchiveBusy(
                     'The ESA Gaia archive is busy (too many queued queries); please try again later.',
@@ -134,9 +140,30 @@ def run_query(adql: str, *, session=None, sleep=time.sleep) -> list[dict[str, st
             continue
         if response.status_code != 200:
             raise GaiaArchiveError(f'ESA Gaia archive answered HTTP {response.status_code}.')
-        reader = csv.DictReader(io.StringIO(response.text))
-        return [{(key or '').strip().lower(): value for key, value in row.items()} for row in reader]
+        return _parse_csv(response, text)
     raise GaiaArchiveError('ESA Gaia archive gave no answer.')   # pragma: no cover
+
+
+_CSV_HEADER_RE = re.compile(r'^[A-Za-z_][\w]*(,[A-Za-z_][\w]*)*\r?$')
+
+
+def _parse_csv(response, text: str) -> list[dict[str, str]]:
+    """
+    Rows of a CSV answer. Anything else the archive sends with status 200
+    (an HTML maintenance or error page, a VOTable error document) is reported
+    as an archive error instead of being read as CSV.
+    """
+    content_type = (getattr(response, 'headers', {}) or {}).get('Content-Type', '').lower()
+    first_line = text.lstrip('\ufeff').split('\n', 1)[0]
+    if 'csv' not in content_type and not _CSV_HEADER_RE.match(first_line):
+        logger.warning('ESA Gaia archive sent no CSV (%s): %.300r', content_type or 'no content type', text)
+        raise GaiaArchiveError('ESA Gaia archive sent an unexpected answer (no CSV table); please try again later.')
+    try:
+        reader = csv.DictReader(io.StringIO(text))
+        return [{(key or '').strip().lower(): value for key, value in row.items()} for row in reader]
+    except csv.Error as exc:
+        logger.warning('ESA Gaia archive sent unreadable CSV (%s): %.300r', exc, text)
+        raise GaiaArchiveError(f'ESA Gaia archive sent an unreadable table ({exc}).') from exc
 
 
 def _record(row: dict[str, str]) -> GaiaRecord:

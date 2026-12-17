@@ -34,6 +34,17 @@ def hjd2datetime(hjd):
     return t.iso
 
 
+def hjd2datetime_short(hjd):
+    """Calendar date and time (to the minute) for compact table display."""
+    try:
+        hjd = float(hjd)
+    except (TypeError, ValueError):
+        return EMPTY_DISPLAY
+    if hjd <= 0:
+        return EMPTY_DISPLAY
+    return Time(hjd, format='jd').strftime('%Y-%m-%d %H:%M')
+
+
 def dgr2cardinal(degrees):
     if degrees < 0 or degrees > 360:
         return EMPTY_DISPLAY

@@ -21,6 +21,7 @@ import { useProjectPermissions } from '@/composables/useProjectPermissions'
 interface SpectrumRow {
   pk: number
   hjd: number
+  obs_datetime: string
   instrument: string
   resolution: number
   airmass: number
@@ -110,6 +111,10 @@ function formatResolution(value: number) {
   return value >= 0 ? String(Math.round(value)) : '—'
 }
 
+function formatHjd(value: number) {
+  return value > 0 ? value.toFixed(4) : '—'
+}
+
 function formatAirmass(value: number) {
   return value >= 0 ? value.toFixed(2) : '—'
 }
@@ -126,8 +131,9 @@ function formatAirmass(value: number) {
     <DataTablePage
       hide-title
       :columns="[
-      { id: 'hjd', header: 'HJD' },
       { id: 'star', header: 'System' },
+      { id: 'obs_datetime', header: 'Date (HJD)' },
+      { id: 'hjd', header: 'HJD' },
       { id: 'instrument', header: 'Instrument' },
       { id: 'resolution', header: 'Resolution' },
       { id: 'airmass', header: 'Airmass' },
@@ -186,9 +192,10 @@ function formatAirmass(value: number) {
       <BulkDownloadProgress :status="bulk.status" :busy="bulk.busy" />
     </template>
 
-    <template #cell-hjd="{ row }">
-      <RouterLink :to="`/w/${projectSlug}/observations/spectra/${row.pk}/`">{{ row.hjd }}</RouterLink>
+    <template #cell-obs_datetime="{ row }">
+      <RouterLink :to="`/w/${projectSlug}/observations/spectra/${row.pk}/`">{{ row.obs_datetime }}</RouterLink>
     </template>
+    <template #cell-hjd="{ row }">{{ formatHjd(row.hjd) }}</template>
     <template #cell-star="{ row }">
       <AppButton
         v-if="starOf(row)"

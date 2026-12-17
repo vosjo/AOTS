@@ -25,6 +25,7 @@ from .formatting import (
     format_wind,
     hjd2date,
     hjd2datetime,
+    hjd2datetime_short,
 )
 
 
@@ -57,6 +58,7 @@ class SpectrumListSerializer(ModelSerializer):
     specfiles = SerializerMethodField()
     href = SerializerMethodField()
     has_raw_files = SerializerMethodField()
+    obs_datetime = SerializerMethodField()
 
     class Meta:
         model = Spectrum
@@ -65,6 +67,7 @@ class SpectrumListSerializer(ModelSerializer):
             'star',
             'project',
             'hjd',
+            'obs_datetime',
             'exptime',
             'instrument',
             'telescope',
@@ -93,6 +96,9 @@ class SpectrumListSerializer(ModelSerializer):
             if specfile.rawspecfile_set.all():
                 return True
         return False
+
+    def get_obs_datetime(self, obj):
+        return hjd2datetime_short(obj.hjd)
 
     def get_href(self, obj):
         return spectrum_detail_url(obj.project.slug, obj.pk)

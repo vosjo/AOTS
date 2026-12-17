@@ -110,9 +110,315 @@ def plot_visibility(observation, *, theme=None):
     return fig
 
 
-def plot_spectrum(spectrum_id, rebin=1, normalize=True, porder=3, project=None, *, theme=None):
+def _prepare_spectrum(spectrum, specfile, *, rebin=1, normalize=True, porder=3):
+    """
+    One spectrum file ready to plot: barycentric shift, rebinning, normalization
+    (echelle orders merged). Returns (wave, flux, flux unit label, rel_wave,
+    rel_err); the relative errors (1-D spectra with an error column) are None
+    otherwise.
+    """
+    instrument = spectrum.instrument
+    funit_str = spectrum.flux_units
+    if funit_str == 'ADU':
+        funit = u.adu
+    elif funit_str == 'ergs/cm/cm/s/A':
+        funit = u.erg / u.cm / u.cm / u.s / u.AA
+    else:
+        funit = u.ct
+    rel_wave = None
+
+    #   Extract data
+    wave, flux, header = specfile.get_spectrum()
+
+    #   Relative 1-sigma errors (simple 1-D spectra): unchanged by the
+    #   barycentric shift and the normalization, so they follow the flux.
+    rel_err = None
+    if len(wave) and not isinstance(wave[0], np.ndarray):
+        errors = fits_io.read_specfile_errors(specfile, len(flux))
+        if errors is not None:
+            flux_arr = np.asarray(flux, dtype=float)
+            with np.errstate(divide='ignore', invalid='ignore'):
+                rel_err = np.where(flux_arr != 0, np.abs(errors / flux_arr), np.nan)
+
+    #   Barycentric correction
+    if not spectrum.barycor_bool:
+        #   Set value for barycenter correction
+        barycor = spectrum.barycor
+        #   Apply barycenter correction
+        wave = spectools.doppler_shift(wave, barycor)
+
+    #   Instrument specific settings
+    if instrument == 'HERMES' or instrument == 'FEROS':
+        #   Restrict wavelength range
+        sel = np.where(wave > 3860)
+        wave, flux = wave[sel], flux[sel]
+        if rel_err is not None:
+            rel_err = rel_err[sel]
+
+    #   Errors of averaged bins shrink by sqrt(n) (independent pixels)
+    if rel_err is not None:
+        rel_wave, rel_err = spectools.rebin_spectrum(wave, rel_err, binsize=rebin, mean=True)
+        rel_err = np.asarray(rel_err, dtype=float) / np.sqrt(max(int(rebin or 1), 1))
+        rel_wave = np.asarray(rel_wave, dtype=float)
+
+    #   Rebin spectrum
+    #   If the spectrum is already normalized, set 'mean' to True to keep
+    #   the continuum at ~1.
+    if spectrum.normalized:
+        wave, flux = spectools.rebin_spectrum(
+            wave,
+            flux,
+            binsize=rebin,
+            mean=True,
+        )
+    else:
+        wave, flux = spectools.rebin_spectrum(wave, flux, binsize=rebin)
+
+    ###
+    #   Normalize & merge spectra
+
+    #   Identify echelle spectra
+    #   -> wave is a np.ndarray of np.ndarrays
+    if isinstance(wave[0], np.ndarray):
+        #   Set normalize to true if current value is 'None'
+        if normalize is None:
+            normalize = True
+
+        #   Normalize & merge spectra
+        if normalize:
+            #   Prepare list for echelle orders
+            orders = []
+
+            #   Loop over each order
+            for i, w in enumerate(wave):
+                #   Create Spectrum objects
+                orders.append(
+                    SpecutilsSpectrum(
+                        spectral_axis=w * u.AA,
+                        flux=flux[i] * funit,
+                    )
+                )
+
+            #   Normalize & merge spectra
+            wave, flux = spectools.norm_merge_spectra(orders, order=porder)
+            wave = wave.value
+
+            #   Set flux unit to 'normalized'
+            funit_str = 'normalized'
+        else:
+            #   Merge spectra
+            wave, flux = spectools.merge_spectra(wave, flux)
+    else:
+        #   Normalize & merge spectra
+        if normalize:
+            #   Create Spectrum object
+            spec = SpecutilsSpectrum(spectral_axis=wave * u.AA, flux=flux * funit)
+
+            #   Normalize spectrum
+            spec, std = spectools.norm_spectrum(spec, order=porder)
+
+            #   Split spectrum in 10 segments,
+            #   if standard deviation is too high
+            if std > 0.05:
+                nsegment = 10
+                nwave = len(wave)
+                step = int(nwave / nsegment)
+                segments = []
+
+                #   Loop over segments
+                i_old = 0
+                for i in range(step, step * nsegment, step):
+                    #   Cut segments and add overlay range to the
+                    #   segments, so that the normalization afterburner
+                    #   can take effect
+                    overlap = int(step * 0.15)
+                    if i == step:
+                        flux_seg = flux[i_old:i + overlap]
+                        wave_seg = wave[i_old:i + overlap]
+                    elif i == nsegment - 1:
+                        flux_seg = flux[i_old - overlap:]
+                        wave_seg = wave[i_old - overlap:]
+                    else:
+                        flux_seg = flux[i_old - overlap:i + overlap]
+                        wave_seg = wave[i_old - overlap:i + overlap]
+                    i_old = i
+
+                    #   Create Spectrum objects for the segments
+                    segments.append(
+                        SpecutilsSpectrum(
+                            spectral_axis=wave_seg * u.AA,
+                            flux=flux_seg * funit,
+                        )
+                    )
+                #   Normalize & merge spectra
+                wave, flux = spectools.norm_merge_spectra(
+                    segments,
+                    order=porder,
+                )
+                wave = wave.value
+
+            else:
+                wave = np.asarray(spec.spectral_axis)
+                flux = np.asarray(spec.flux)
+
+            #   Set flux unit to 'normalized'
+            funit_str = 'normalized'
+
+    return wave, flux, funit_str, rel_wave, rel_err
+
+
+def _annotate_lines(fig, wave, plot_theme):
+    """Mark the H and He lines inside the plotted wavelength range."""
+    Lines = [
+        (3204.11, 'darkblue', 'HeII'),
+        (3835.39, 'red', 'Hη'),
+        (3888.05, 'red', 'Hζ'),
+        (3970.07, 'red', 'Hε'),
+        (4103., 'red', 'Hδ'),
+        (4201., 'darkblue', 'HeII'),
+        (4340.49, 'red', 'Hγ'),
+        # (4339, 'darkblue', 'HeII'),
+        (4471, 'blue', 'HeI'),
+        (4542, 'darkblue', 'HeII'),
+        (4687, 'darkblue', 'HeII'),
+        (4861.36, 'red', 'Hβ'),
+        (4922, 'blue', 'HeI'),
+        (5412., 'darkblue', 'HeII'),
+        (5877, 'blue', 'HeI'),
+        (6562.1, 'red', 'Hα'),
+        (6685, 'darkblue', 'HeII'),
+    ]
+    Annot = []
+
+    #   For each line make an annotation box and and a label
+    for h in Lines:
+        #   Restrict to lines in plot range
+        if h[0] > wave[0] and h[0] < wave[-1]:
+            #   Make annotation
+            Annot.append(
+                mpl.BoxAnnotation(
+                    left=h[0] - 2,
+                    right=h[0] + 2,
+                    fill_alpha=0.3,
+                    fill_color=h[1]
+                )
+            )
+            #   Make label
+            lab = mpl.Label(
+                x=h[0],
+                y=345.,
+                y_units='screen',
+                text=h[2],
+                angle=90,
+                angle_units='deg',
+                text_align='right',
+                text_color=h[1],
+                text_alpha=0.6,
+                text_font_size='14px',
+                border_line_color=plot_theme.outline,
+                border_line_alpha=1.0,
+                background_fill_color=plot_theme.plot_border,
+                background_fill_alpha=0.3,
+            )
+            fig.add_layout(lab)
+    #   Render annotations
+    fig.renderers.extend(Annot)
+
+
+# All spectra of a star in one plot: points per spectrum (longer ones are
+# averaged down) and the colour scale (by observation time).
+STAR_SPECTRA_POINTS_MAX = 15_000
+STAR_SPECTRUM_HIGHLIGHT = '#D55E00'   # the page's spectrum; not in the Viridis scale
+
+
+def _bin_down(wave, flux, max_points):
+    """Average a long spectrum down to about ``max_points`` points."""
+    wave, flux = np.asarray(wave, dtype=float), np.asarray(flux, dtype=float)
+    if wave.size <= max_points:
+        return wave, flux
+    n = int(np.ceil(wave.size / max_points))
+    m = wave.size // n * n
+    return wave[:m].reshape(-1, n).mean(axis=1), flux[:m].reshape(-1, n).mean(axis=1)
+
+
+def _spectrum_label(spectrum):
+    from observations.api.formatting import hjd2date
+
+    date = hjd2date(spectrum.hjd) if spectrum.hjd else ''
+    coadd = ' (co-add)' if spectrum.master else ''
+    return f'{spectrum.instrument or "Spectrum"} {date}{coadd}'.strip()
+
+
+def plot_star_spectra(spectrum, *, rebin=1, normalize=True, porder=3, theme=None):
+    """
+    All spectra of the spectrum's star (same project) in one plot, coloured by
+    observation time, the page's spectrum highlighted. Without normalization
+    each spectrum is divided by its median flux, so different units compare.
+    """
+    from bokeh.palettes import Viridis256
+
+    from analysis.auxil.plot_analyses import enable_legend_toggle
+
+    plot_theme = resolve_bokeh_theme(theme)
+    if spectrum.star_id is None:
+        spectra = [spectrum]
+    else:
+        spectra = list(
+            Spectrum.objects.filter(star_id=spectrum.star_id, project_id=spectrum.project_id).order_by('hjd', 'pk')
+        )
+    curves = []
+    for spec in spectra:
+        specfile = spec.specfile_set.order_by('filetype').first()
+        if specfile is None:
+            continue
+        try:
+            wave, flux, funit_str, _rel_wave, _rel_err = _prepare_spectrum(
+                spec, specfile, rebin=rebin, normalize=normalize, porder=porder,
+            )
+        except Exception:
+            continue   # an unreadable file does not stop the other spectra
+        wave, flux = _bin_down(wave, flux, STAR_SPECTRA_POINTS_MAX)
+        if funit_str != 'normalized':
+            median = np.nanmedian(flux)
+            if np.isfinite(median) and median != 0:
+                flux = flux / median
+        curves.append((spec, wave, flux))
+
+    fig = bpl.figure(height=320, sizing_mode='scale_width')
+    all_flux = np.concatenate([flux for _s, _w, flux in curves]) if curves else np.array([1.0])
+    finite = all_flux[np.isfinite(all_flux)]
+    if finite.size:
+        lo, hi = np.percentile(finite, [0.5, 99.5])
+        pad = 0.1 * (hi - lo or 1.0)
+        fig.y_range = Range1d(max(lo - pad, 0.0), hi + pad)
+    n = len(curves)
+    for i, (spec, wave, flux) in enumerate(curves):
+        current = spec.pk == spectrum.pk
+        color = STAR_SPECTRUM_HIGHLIGHT if current else Viridis256[int(round(i * 255 / max(n - 1, 1)))]
+        label = _spectrum_label(spec) + (' (this spectrum)' if current else '')
+        fig.line(wave, flux, line_width=1.6 if current else 1.0, color=color, alpha=1.0 if current else 0.8,
+                 legend_label=label)
+    if curves:
+        waves = np.concatenate([w for _s, w, _f in curves])
+        _annotate_lines(fig, np.array([np.nanmin(waves), np.nanmax(waves)]), plot_theme)
+        fig.legend.location = 'bottom_right'
+        enable_legend_toggle(fig, plot_theme)
+    fig.toolbar.logo = None
+    fig.yaxis.axis_label = 'Flux (normalized)' if normalize else 'Relative flux (÷ median)'
+    fig.xaxis.axis_label = 'Wavelength (AA)'
+    fig.min_border = 5
+    apply_bokeh_figure_theme(fig, plot_theme)
+
+    tabs_widget = Tabs(tabs=[TabPanel(child=fig, title=f'All {n} spectra')], sizing_mode='scale_width')
+    apply_bokeh_tabs_theme(tabs_widget, plot_theme, mode='light' if theme == 'light' else 'dark')
+    return tabs_widget
+
+
+def plot_spectrum(spectrum_id, rebin=1, normalize=True, porder=3, project=None, *, theme=None,
+                  all_spectra=False):
     '''
-    Plot spectrum
+    Plot spectrum (one tab per spectrum file), or with ``all_spectra`` all
+    spectra of its star in one plot (plot_star_spectra).
 
     Parameters:
     -----------
@@ -135,161 +441,18 @@ def plot_spectrum(spectrum_id, rebin=1, normalize=True, porder=3, project=None, 
     spectrum = Spectrum.objects.select_related('project').get(pk=spectrum_id)
     from AOTS.project_scoping import assert_plot_belongs_to_project
     assert_plot_belongs_to_project(spectrum, project)
+    if all_spectra:
+        return plot_star_spectra(spectrum, rebin=rebin, normalize=normalize, porder=porder, theme=theme)
     specfiles = spectrum.specfile_set.order_by('filetype')
-    instrument = spectrum.instrument
-
-    #   Determine flux unit
-    funit_str = spectrum.flux_units
-
-    #   Set flux unit
-    if funit_str == 'ADU':
-        funit = u.adu
-    elif funit_str == 'ergs/cm/cm/s/A':
-        funit = u.erg / u.cm / u.cm / u.s / u.AA
-    else:
-        funit = u.ct
 
     #   Prepare list for tabs in the figure
     tabs = []
 
     #   Loop over spectra
     for specfile in specfiles:
-        #   Extract data
-        wave, flux, header = specfile.get_spectrum()
-
-        #   Relative 1-sigma errors (simple 1-D spectra): unchanged by the
-        #   barycentric shift and the normalization, so they follow the flux.
-        rel_err = None
-        if len(wave) and not isinstance(wave[0], np.ndarray):
-            errors = fits_io.read_specfile_errors(specfile, len(flux))
-            if errors is not None:
-                flux_arr = np.asarray(flux, dtype=float)
-                with np.errstate(divide='ignore', invalid='ignore'):
-                    rel_err = np.where(flux_arr != 0, np.abs(errors / flux_arr), np.nan)
-
-        #   Barycentric correction
-        if not spectrum.barycor_bool:
-            #   Set value for barycenter correction
-            barycor = spectrum.barycor
-            #   Apply barycenter correction
-            wave = spectools.doppler_shift(wave, barycor)
-
-        #   Instrument specific settings
-        if instrument == 'HERMES' or instrument == 'FEROS':
-            #   Restrict wavelength range
-            sel = np.where(wave > 3860)
-            wave, flux = wave[sel], flux[sel]
-            if rel_err is not None:
-                rel_err = rel_err[sel]
-
-        #   Errors of averaged bins shrink by sqrt(n) (independent pixels)
-        if rel_err is not None:
-            rel_wave, rel_err = spectools.rebin_spectrum(wave, rel_err, binsize=rebin, mean=True)
-            rel_err = np.asarray(rel_err, dtype=float) / np.sqrt(max(int(rebin or 1), 1))
-            rel_wave = np.asarray(rel_wave, dtype=float)
-
-        #   Rebin spectrum
-        #   If the spectrum is already normalized, set 'mean' to True to keep
-        #   the continuum at ~1.
-        if spectrum.normalized:
-            wave, flux = spectools.rebin_spectrum(
-                wave,
-                flux,
-                binsize=rebin,
-                mean=True,
-            )
-        else:
-            wave, flux = spectools.rebin_spectrum(wave, flux, binsize=rebin)
-
-        ###
-        #   Normalize & merge spectra
-
-        #   Identify echelle spectra
-        #   -> wave is a np.ndarray of np.ndarrays
-        if isinstance(wave[0], np.ndarray):
-            #   Set normalize to true if current value is 'None'
-            if normalize is None:
-                normalize = True
-
-            #   Normalize & merge spectra
-            if normalize:
-                #   Prepare list for echelle orders
-                orders = []
-
-                #   Loop over each order
-                for i, w in enumerate(wave):
-                    #   Create Spectrum objects
-                    orders.append(
-                        SpecutilsSpectrum(
-                            spectral_axis=w * u.AA,
-                            flux=flux[i] * funit,
-                        )
-                    )
-
-                #   Normalize & merge spectra
-                wave, flux = spectools.norm_merge_spectra(orders, order=porder)
-                wave = wave.value
-
-                #   Set flux unit to 'normalized'
-                funit_str = 'normalized'
-            else:
-                #   Merge spectra
-                wave, flux = spectools.merge_spectra(wave, flux)
-        else:
-            #   Normalize & merge spectra
-            if normalize:
-                #   Create Spectrum object
-                spec = SpecutilsSpectrum(spectral_axis=wave * u.AA, flux=flux * funit)
-
-                #   Normalize spectrum
-                spec, std = spectools.norm_spectrum(spec, order=porder)
-
-                #   Split spectrum in 10 segments,
-                #   if standard deviation is too high
-                if std > 0.05:
-                    nsegment = 10
-                    nwave = len(wave)
-                    step = int(nwave / nsegment)
-                    segments = []
-
-                    #   Loop over segments
-                    i_old = 0
-                    for i in range(step, step * nsegment, step):
-                        #   Cut segments and add overlay range to the
-                        #   segments, so that the normalization afterburner
-                        #   can take effect
-                        overlap = int(step * 0.15)
-                        if i == step:
-                            flux_seg = flux[i_old:i + overlap]
-                            wave_seg = wave[i_old:i + overlap]
-                        elif i == nsegment - 1:
-                            flux_seg = flux[i_old - overlap:]
-                            wave_seg = wave[i_old - overlap:]
-                        else:
-                            flux_seg = flux[i_old - overlap:i + overlap]
-                            wave_seg = wave[i_old - overlap:i + overlap]
-                        i_old = i
-
-                        #   Create Spectrum objects for the segments
-                        segments.append(
-                            SpecutilsSpectrum(
-                                spectral_axis=wave_seg * u.AA,
-                                flux=flux_seg * funit,
-                            )
-                        )
-                    #   Normalize & merge spectra
-                    wave, flux = spectools.norm_merge_spectra(
-                        segments,
-                        order=porder,
-                    )
-                    wave = wave.value
-
-                else:
-                    wave = np.asarray(spec.spectral_axis)
-                    flux = np.asarray(spec.flux)
-
-                #   Set flux unit to 'normalized'
-                funit_str = 'normalized'
+        wave, flux, funit_str, rel_wave, rel_err = _prepare_spectrum(
+            spectrum, specfile, rebin=rebin, normalize=normalize, porder=porder,
+        )
 
         #   Set the maximum and minimum so that weird peaks
         #   are cut off automatically.
@@ -319,62 +482,7 @@ def plot_spectrum(spectrum_id, rebin=1, normalize=True, porder=3, project=None, 
             **({'legend_label': 'Spectrum'} if rel_err is not None else {}),
         )
 
-        #   Annotate He and H lines
-        #   Define lines:
-        Lines = [
-            (3204.11, 'darkblue', 'HeII'),
-            (3835.39, 'red', 'Hη'),
-            (3888.05, 'red', 'Hζ'),
-            (3970.07, 'red', 'Hε'),
-            (4103., 'red', 'Hδ'),
-            (4201., 'darkblue', 'HeII'),
-            (4340.49, 'red', 'Hγ'),
-            # (4339, 'darkblue', 'HeII'),
-            (4471, 'blue', 'HeI'),
-            (4542, 'darkblue', 'HeII'),
-            (4687, 'darkblue', 'HeII'),
-            (4861.36, 'red', 'Hβ'),
-            (4922, 'blue', 'HeI'),
-            (5412., 'darkblue', 'HeII'),
-            (5877, 'blue', 'HeI'),
-            (6562.1, 'red', 'Hα'),
-            (6685, 'darkblue', 'HeII'),
-        ]
-        Annot = []
-
-        #   For each line make an annotation box and and a label
-        for h in Lines:
-            #   Restrict to lines in plot range
-            if h[0] > wave[0] and h[0] < wave[-1]:
-                #   Make annotation
-                Annot.append(
-                    mpl.BoxAnnotation(
-                        left=h[0] - 2,
-                        right=h[0] + 2,
-                        fill_alpha=0.3,
-                        fill_color=h[1]
-                    )
-                )
-                #   Make label
-                lab = mpl.Label(
-                    x=h[0],
-                    y=345.,
-                    y_units='screen',
-                    text=h[2],
-                    angle=90,
-                    angle_units='deg',
-                    text_align='right',
-                    text_color=h[1],
-                    text_alpha=0.6,
-                    text_font_size='14px',
-                    border_line_color=plot_theme.outline,
-                    border_line_alpha=1.0,
-                    background_fill_color=plot_theme.plot_border,
-                    background_fill_alpha=0.3,
-                )
-                fig.add_layout(lab)
-        #   Render annotations
-        fig.renderers.extend(Annot)
+        _annotate_lines(fig, wave, plot_theme)
 
         if fig.legend:
             from analysis.auxil.plot_analyses import enable_legend_toggle

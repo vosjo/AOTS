@@ -5,6 +5,7 @@ import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppButton from '@/components/AppButton.vue'
 import BokehPlot from '@/components/BokehPlot.vue'
+import SegmentedControl from '@/components/SegmentedControl.vue'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { confirmAction } from '@/composables/useConfirm'
@@ -87,6 +88,7 @@ interface SpectrumDetail {
   related_spectra: RelatedGroup[]
   linked_analyses: LinkedAnalysis[]
   provenance: SpectrumProvenance | null
+  star_spectrum_count: number
   can_edit: boolean
   can_delete: boolean
 }
@@ -120,6 +122,13 @@ const formNormalize = ref(true)
 const formPorder = ref(3)
 const formRebin = ref(1)
 const appliedPlot = ref({ normalize: true, porder: 3, rebin: 1 })
+// This spectrum only, or every spectrum of the star overlaid in one plot.
+const spectrumScope = ref<'this' | 'all'>('this')
+const starSpectrumCount = computed(() => spectrum.value?.star_spectrum_count ?? 1)
+const spectrumScopes = computed(() => [
+  { value: 'this', label: 'This spectrum' },
+  { value: 'all', label: `All ${starSpectrumCount.value} spectra` },
+] as const)
 
 const { data: spectrum, refetch } = useQuery({
   queryKey: computed(() => ['spectrum', pk.value]),
@@ -135,7 +144,9 @@ const { data: visibilityPlot, isFetching: visibilityLoading } = useQuery({
 })
 
 const { data: specPlot, isFetching: specLoading } = useQuery({
-  queryKey: computed(() => ['spectrum-spec-plot', pk.value, appliedPlot.value, themeStore.mode]),
+  queryKey: computed(() => [
+    'spectrum-spec-plot', pk.value, appliedPlot.value, themeStore.mode, spectrumScope.value,
+  ]),
   queryFn: () => {
     const q = new URLSearchParams({
       part: 'spec',
@@ -144,6 +155,7 @@ const { data: specPlot, isFetching: specLoading } = useQuery({
       porder: String(appliedPlot.value.porder),
       theme: themeStore.mode,
     })
+    if (spectrumScope.value === 'all') q.set('all', '1')
     return api<{ spec: BokehEmbed }>(
       `/api/observations/spectra/${pk.value}/plot/?${q}`,
     )
@@ -536,8 +548,26 @@ async function remove() {
       </div>
 
       <section class="aots-panel-compact">
-        <h2 class="text-sm font-medium mb-1">The spectrum</h2>
-        <p class="text-xs text-aots-muted mb-3">
+        <div class="flex flex-wrap items-center gap-2 mb-1">
+          <h2 class="text-sm font-medium">The spectrum</h2>
+          <SegmentedControl
+            v-if="starSpectrumCount > 1"
+            v-model="spectrumScope"
+            class="ml-auto"
+            :options="spectrumScopes"
+            label="Spectra to show"
+          />
+        </div>
+        <p
+          v-if="spectrumScope === 'all'"
+          class="text-xs text-aots-muted mb-3"
+        >
+          All spectra of this star, each shifted to the barycentre and
+          {{ appliedPlot.normalize ? 'normalized' : 'divided by its median flux' }};
+          this spectrum is drawn in orange, the others are coloured by date.
+          Long spectra are binned down for the overview; click a legend entry to hide it.
+        </p>
+        <p v-else class="text-xs text-aots-muted mb-3">
           The spectrum is shifted with a barycentric correction of
           {{ spectrum.barycor.toFixed(2) }} km/s.
         </p>

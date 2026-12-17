@@ -195,6 +195,7 @@ class SpectrumDetailSerializer(ObjectPermissionFieldsMixin, SpectrumSerializer):
     related_spectra = SerializerMethodField()
     linked_analyses = SerializerMethodField()
     provenance = SerializerMethodField()
+    star_spectrum_count = SerializerMethodField()
 
     class Meta(SpectrumSerializer.Meta):
         fields = SpectrumSerializer.Meta.fields + [
@@ -224,6 +225,7 @@ class SpectrumDetailSerializer(ObjectPermissionFieldsMixin, SpectrumSerializer):
             'related_spectra',
             'linked_analyses',
             'provenance',
+            'star_spectrum_count',
             'can_edit',
             'can_delete',
         ]
@@ -347,6 +349,12 @@ class SpectrumDetailSerializer(ObjectPermissionFieldsMixin, SpectrumSerializer):
 
     def get_linked_analyses(self, obj):
         return _linked_analyses_payload(obj, spectrum=True)
+
+    def get_star_spectrum_count(self, obj):
+        """Spectra of the same star (offers the all-spectra plot when > 1)."""
+        if obj.star_id is None:
+            return 1
+        return Spectrum.objects.filter(star_id=obj.star_id, project_id=obj.project_id).count()
 
     def get_provenance(self, obj):
         from interop.originals import spectrum_provenance

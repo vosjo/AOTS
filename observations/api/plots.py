@@ -29,7 +29,7 @@ def spectrum_plot(request, pk):
         porder = int(request.GET.get('porder', 3))
         figures['spec'] = plot_spectrum(
             pk, rebin=rebin, normalize=normalize, porder=porder, project=spectrum.project,
-            theme=plot_theme,
+            theme=plot_theme, all_spectra=request.GET.get('all', '') in ('1', 'true'),
         )
     return Response(bokeh_embed_response(figures))
 

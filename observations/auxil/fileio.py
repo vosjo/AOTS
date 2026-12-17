@@ -1,7 +1,12 @@
+import logging
 import os
 
 import numpy as np
 from astropy.io import ascii, fits
+
+logger = logging.getLogger(__name__)
+
+FITS_SIGNATURE = b'SIMPLE  ='
 
 
 def istext(filename):
@@ -13,42 +18,41 @@ def istext(filename):
         13/02/2020 Joris:  added catch for UnicodeDecodeError
         19/12/2021 Rainer: added mapping table -> restore functionality
     """
-    try:
-        #   Open file and read first 512 bytes
-        # s=open(filename).read(512)
-        s = open(filename).read(100000)
-        # s = open(filename).read()
+    with open(filename, 'rb') as f:
+        raw = f.read(100000)
 
-        #   Define text/ascii characters
-        text_characters = "" \
-                              .join(map(chr, range(32, 127))) + "" \
-                              .join(list("\n\r\t\b"))
-
-        #    Empty files are considered text
-        if not s:
-            return True
-
-        #   Files with null bytes are likely binary
-        if "\0" in s:
-            return False
-
-        #   Create mapping table with the characters to remove
-        mtable = s.maketrans('', '', text_characters)
-
-        #   Get the non-text characters
-        t = s.translate(mtable)
-
-        #   If more than 30% non-text characters, then
-        #   this is considered a binary file
-        if float(len(t)) / float(len(s)) > 0.30:
-            return False
+    #    Empty files are considered text
+    if not raw:
         return True
-    except UnicodeDecodeError:
-        print('         UnicodeDecodeError:')
-        print('            -> File is probably a binary (FITS) file')
-        print()
-        #   Assuming that this is not a text file if it can't be decoded
+
+    #   FITS files always start with the SIMPLE keyword
+    if raw.startswith(FITS_SIGNATURE):
         return False
+
+    #   Files with null bytes are likely binary
+    if b'\0' in raw:
+        return False
+
+    #   Undecodable bytes become replacement characters, which are counted
+    #   as non-text below
+    s = raw.decode('utf-8', errors='replace')
+
+    #   Define text/ascii characters
+    text_characters = "" \
+                          .join(map(chr, range(32, 127))) + "" \
+                          .join(list("\n\r\t\b"))
+
+    #   Create mapping table with the characters to remove
+    mtable = s.maketrans('', '', text_characters)
+
+    #   Get the non-text characters
+    t = s.translate(mtable)
+
+    #   If more than 30% non-text characters, then
+    #   this is considered a binary file
+    if float(len(t)) / float(len(s)) > 0.30:
+        return False
+    return True
 
 
 #   TODO: Move to tools or so
@@ -258,15 +262,15 @@ def read_spectrum(filename, return_header=False):
         hdu = 0
         try:
             fits.getval(filename, 'TELESCOP')
-        except:
+        except KeyError:
             try:
                 fits.getval(filename, 'TELESCOP', ext=1)
                 hdu = 1
-            except Exception as e:
-                print('Exception occurred in read_spectrum().')
-                print('Context: Reading telescope info from Header.')
-                print('Problem: ', e)
-
+            except (KeyError, IndexError):
+                logger.debug(
+                    'No TELESCOP keyword in HDU 0 or 1 of %s; using header of HDU 0',
+                    filename,
+                )
 
         #    Read Header
         header = fits.getheader(filename, hdu)
@@ -404,20 +408,23 @@ def read_spectrum(filename, return_header=False):
                 wave, flux = read_1D_spectrum(filename, row=row)
 
             except Exception as e:
-                print('Exception occurred in read_spectrum().')
-                print('   Context: Reading spectra from FITS file,')
-                print('            assuming a typical 1D spectrum layout')
-                print('   Problem:', e)
+                logger.info(
+                    'Reading %s as typical 1D spectrum failed (%s); '
+                    'falling back to header wavelength solution',
+                    filename,
+                    e,
+                )
 
                 try:
                     flux = fits.getdata(filename)
                     wave = cal_wave(header, len(flux))
 
                 except Exception as e:
-                    print('Exception occurred in read_spectrum().')
-                    print('   Context: Reading spectra from FITS file')
-                    print('            No extraction method was successful')
-                    print('   Problem:', e)
+                    logger.warning(
+                        'No extraction method was successful for %s: %s',
+                        filename,
+                        e,
+                    )
 
     if return_header:
         return wave, flux, header

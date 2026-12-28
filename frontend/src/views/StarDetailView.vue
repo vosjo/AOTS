@@ -234,6 +234,7 @@ const noteText = ref('')
 const basicDataDialog = ref(false)
 const basicDataSaving = ref(false)
 const basicDataError = ref('')
+let initialCoordinates = { ra: '', dec: '' }
 const basicDataDraft = ref({
   name: '',
   ra: '',
@@ -483,10 +484,10 @@ function openBasicDataEdit() {
   const coords = detail.value?.coordinates
   if (!s || !coords) return
   basicDataError.value = ''
+  initialCoordinates = { ra: coords.ra_hms, dec: coords.dec_dms }
   basicDataDraft.value = {
     name: s.name,
-    ra: coords.ra_hms,
-    dec: coords.dec_dms,
+    ...initialCoordinates,
     classification: s.classification ?? '',
     classification_type: s.classification_type || 'PH',
     observing_status: s.observing_status || 'NE',
@@ -498,17 +499,19 @@ async function saveBasicData() {
   basicDataSaving.value = true
   basicDataError.value = ''
   try {
-    const ra = parseRaDegrees(basicDataDraft.value.ra)
-    const dec = parseDecDegrees(basicDataDraft.value.dec)
-    if (Number.isNaN(ra) || Number.isNaN(dec)) {
+    // The displayed coordinates are rounded. Only write back fields the user edited.
+    const { ra, dec } = basicDataDraft.value
+    const coordinates: Partial<Pick<StarCore, 'ra' | 'dec'>> = {}
+    if (ra.trim() !== initialCoordinates.ra) coordinates.ra = parseRaDegrees(ra)
+    if (dec.trim() !== initialCoordinates.dec) coordinates.dec = parseDecDegrees(dec)
+    if (Number.isNaN(coordinates.ra) || Number.isNaN(coordinates.dec)) {
       throw new Error('Coordinates must be valid numbers or h:m:s / °:′:″ values')
     }
     await api(`/api/systems/stars/${starId.value}/`, {
       method: 'PATCH',
       body: {
         name: basicDataDraft.value.name.trim(),
-        ra,
-        dec,
+        ...coordinates,
         classification: basicDataDraft.value.classification,
         classification_type: basicDataDraft.value.classification_type,
         observing_status: basicDataDraft.value.observing_status,
